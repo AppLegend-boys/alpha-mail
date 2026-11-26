@@ -148,8 +148,8 @@ class Reader {
   final speaking = ValueNotifier(false);
 
   /// Supertonic speaker id, an index into [readVoices]. Takes effect from
-  /// the next sentence; the model stays loaded.
-  int voice = 0;
+  /// the next read; the model stays loaded.
+  final voice = ValueNotifier(0);
 
   /// The loaded model, or why there is none. Kept once loaded.
   Future<(_TtsWorker?, String?)>? _loading;
@@ -183,8 +183,10 @@ class Reader {
   /// Reads [text], then [then] once it's ready, cutting off whatever was
   /// being read. A stop while waiting for [then] skips it. Returns why it
   /// couldn't read, [cut] if a later speak or stop cut it off, or null once
-  /// it was read to the end.
-  Future<String?> speak(String text, {Future<String>? then}) async {
+  /// it was read to the end. [voice] overrides [Reader.voice] for this read
+  /// (음성 설정's preview).
+  Future<String?> speak(String text, {Future<String>? then, int? voice}) async {
+    final sid = voice ?? this.voice.value;
     final run = ++_run;
     await _stopPlaying();
     final (worker, problem) = await (_loading ??= _load());
@@ -194,8 +196,8 @@ class Reader {
     }
     if (run != _run) return cut;
     speaking.value = true;
-    await _say(worker, text, run);
-    if (then != null && run == _run) await _say(worker, await then, run);
+    await _say(worker, text, run, sid);
+    if (then != null && run == _run) await _say(worker, await then, run, sid);
     if (run != _run) return cut;
     speaking.value = false;
     return null;
@@ -204,12 +206,12 @@ class Reader {
   /// What [speak] returns when it was cut off; not a problem to show.
   static const cut = 'cut';
 
-  Future<void> _say(_TtsWorker worker, String text, int run) async {
+  Future<void> _say(_TtsWorker worker, String text, int run, int sid) async {
     final sentences = speechSentences(speakable(text)).toList();
     final dir = (await getTemporaryDirectory()).path;
     Future<String?> voiced(String sentence) async {
       final path = '$dir/read-${_file++ % 2}.wav';
-      return await worker.voice(sentence, voice, path) ? path : null;
+      return await worker.voice(sentence, sid, path) ? path : null;
     }
 
     var next = sentences.isEmpty ? null : voiced(sentences.first);

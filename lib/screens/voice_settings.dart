@@ -7,6 +7,7 @@ import '../voice/read_model.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
+import 'help.dart';
 
 /// Loads [m], or asks to download it first. The current model stays in use
 /// while the OS downloads in the background.
@@ -122,12 +123,16 @@ Future<bool> confirmDelete(
     true;
 
 /// 음성 설정: pick, download or delete a speech model.
+/// The voice [VoiceSettingsScreen._preview] is playing.
+int? _previewing;
+
 class VoiceSettingsScreen extends StatelessWidget {
   const VoiceSettingsScreen({
     super.key,
     required this.from,
     required this.speech,
     required this.downloads,
+    required this.onVoice,
   });
 
   /// Menu path to this screen.
@@ -135,9 +140,17 @@ class VoiceSettingsScreen extends StatelessWidget {
   final Recognizer speech;
   final ModelDownloads downloads;
 
+  /// Saves the chosen read voice (an index into [readVoices]).
+  final ValueChanged<int> onVoice;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([speech, downloads]),
+    listenable: Listenable.merge([
+      speech,
+      downloads,
+      Reader.instance.voice,
+      Reader.instance.speaking,
+    ]),
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
       final locked = speech.busy || speech.listening;
@@ -166,7 +179,15 @@ class VoiceSettingsScreen extends StatelessWidget {
                 _modelRow(context, m, colors, locked),
             ],
           ),
-          MenuGroup(header: '읽어 주는 목소리', children: [_readRow(context, colors)]),
+          MenuGroup(
+            header: '읽어 주는 목소리',
+            children: [
+              _readRow(context, colors),
+              if (downloads.onPhone.contains(ReadModel.supertonic))
+                for (final (i, name) in readVoices.indexed)
+                  _voiceRow(context, i, name, colors),
+            ],
+          ),
         ],
       );
     },
@@ -212,6 +233,43 @@ class VoiceSettingsScreen extends StatelessWidget {
               label: const Text('내려받기'),
             ),
     );
+  }
+
+  /// One voice: tap to use it, ▶ to hear it.
+  Widget _voiceRow(
+    BuildContext context,
+    int sid,
+    String name,
+    ColorScheme colors,
+  ) {
+    final reader = Reader.instance;
+    final chosen = reader.voice.value == sid;
+    return MenuRow(
+      name,
+      chosen ? '사용 중' : '눌러서 이 목소리로 바꿔요',
+      icon: chosen ? Icons.check_circle_rounded : Icons.circle_outlined,
+      onTap: chosen ? null : () => onVoice(sid),
+      trailing: IconButton(
+        tooltip: '$name 미리 듣기',
+        icon: Icon(
+          _previewing == sid && reader.speaking.value
+              ? Icons.stop_rounded
+              : Icons.play_arrow_rounded,
+        ),
+        onPressed: () => _preview(context, sid),
+      ),
+    );
+  }
+
+  /// Plays the sample in voice [sid], or stops the one playing.
+  Future<void> _preview(BuildContext context, int sid) async {
+    final reader = Reader.instance;
+    if (_previewing == sid && reader.speaking.value) return reader.stop();
+    _previewing = sid;
+    final problem = await reader.speak('새 메일 세 통이 있어요.', voice: sid);
+    if (problem != null && problem != Reader.cut && context.mounted) {
+      showProblem(context, problem);
+    }
   }
 
   Future<void> _deleteRead(BuildContext context) async {

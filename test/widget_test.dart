@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,6 +13,12 @@ import 'package:alpha_mail/voice/tts.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('AppSettings keeps the read voice', () {
+    final json = jsonDecode(jsonEncode(const AppSettings(readVoice: 7).toJson()));
+    expect(AppSettings.fromJson(json as Map<String, dynamic>).readVoice, 7);
+    expect(AppSettings.fromJson({}).readVoice, 0);
+  });
+
   test('speechSentences cuts at sentence ends and drops empty ones', () {
     expect(speechSentences('안녕하세요. 회의는 3시예요!\n\n내일 봬요?'), [
       '안녕하세요.',

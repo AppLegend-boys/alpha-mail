@@ -76,34 +76,38 @@ class AppSettings {
   /// The saved settings, or the defaults if there are none yet.
   static Future<AppSettings> load() async {
     try {
-      final json = jsonDecode(await (await _file).readAsString());
-      return AppSettings(
-        listSize: json['listSize'] as int? ?? 20,
-        checkMinutes: json['checkMinutes'] as int? ?? 0,
-        screenMode: json['screenMode'] as String? ?? 'touch',
-        autoRun: json['autoRun'] as bool? ?? false,
-        autoDevice: json['autoDevice'] as String?,
-        autoDeviceName: json['autoDeviceName'] as String?,
-        autoRanOn: json['autoRanOn'] as String?,
-        readVoice: json['readVoice'] as int? ?? 0,
+      return AppSettings.fromJson(
+        jsonDecode(await (await _file).readAsString()) as Map<String, dynamic>,
       );
     } catch (_) {
       return const AppSettings();
     }
   }
 
-  Future<void> save() async => (await _file).writeAsString(
-    jsonEncode({
-      'listSize': listSize,
-      'checkMinutes': checkMinutes,
-      'screenMode': screenMode,
-      'autoRun': autoRun,
-      'autoDevice': autoDevice,
-      'autoDeviceName': autoDeviceName,
-      'autoRanOn': autoRanOn,
-      'readVoice': readVoice,
-    }),
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    listSize: json['listSize'] as int? ?? 20,
+    checkMinutes: json['checkMinutes'] as int? ?? 0,
+    screenMode: json['screenMode'] as String? ?? 'touch',
+    autoRun: json['autoRun'] as bool? ?? false,
+    autoDevice: json['autoDevice'] as String?,
+    autoDeviceName: json['autoDeviceName'] as String?,
+    autoRanOn: json['autoRanOn'] as String?,
+    readVoice: json['readVoice'] as int? ?? 0,
   );
+
+  Map<String, dynamic> toJson() => {
+    'listSize': listSize,
+    'checkMinutes': checkMinutes,
+    'screenMode': screenMode,
+    'autoRun': autoRun,
+    'autoDevice': autoDevice,
+    'autoDeviceName': autoDeviceName,
+    'autoRanOn': autoRanOn,
+    'readVoice': readVoice,
+  };
+
+  Future<void> save() async =>
+      (await _file).writeAsString(jsonEncode(toJson()));
 }
 
 /// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.

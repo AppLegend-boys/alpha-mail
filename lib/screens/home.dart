@@ -104,7 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
     AppSettings.load().then((settings) {
       if (!mounted) return;
       setState(() => _settings = settings);
-      Reader.instance.voice = settings.readVoice;
+      Reader.instance.voice.value = settings.readVoice;
       _inbox.checkEvery(settings.checkMinutes);
       _autoRun();
     });
@@ -113,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _saveSettings(AppSettings settings) {
     setState(() => _settings = settings);
     settings.save();
-    Reader.instance.voice = settings.readVoice;
+    Reader.instance.voice.value = settings.readVoice;
     _inbox.checkEvery(settings.checkMinutes);
   }
 
@@ -269,6 +269,7 @@ class _HomeScreenState extends State<HomeScreen> {
             from: from,
             speech: _speech,
             downloads: _downloads,
+            onVoice: (v) => _saveSettings(_settings.copyWith(readVoice: v)),
           );
         },
       ),

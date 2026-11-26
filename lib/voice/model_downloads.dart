@@ -76,10 +76,7 @@ class ModelDownloads extends ChangeNotifier with SafeNotifier {
           '$what을 내려받고 있어요',
           '파일 {numFinished}/{numTotal}개 받음',
         ),
-        complete: bd.TaskNotification(
-          '$what을 다 받았어요',
-          '앱을 열면 바로 쓸 수 있어요',
-        ),
+        complete: bd.TaskNotification('$what을 다 받았어요', '앱을 열면 바로 쓸 수 있어요'),
         error: bd.TaskNotification('$what을 받지 못했어요', '앱을 열고 다시 시도해 주세요'),
         // No bar: a group bar counts files, not bytes, so it disagreed with
         // the app's percentage (Qwen3's 750 MB decoder is one of six files).
@@ -166,7 +163,9 @@ class ModelDownloads extends ChangeNotifier with SafeNotifier {
     _fileProgress.clear();
     _failedFiles.clear();
     for (final task in model.tasks) {
-      if (await fileDone(task, model.files[task.metaData])) _fileProgress[task.metaData] = 1;
+      if (await fileDone(task, model.files[task.metaData])) {
+        _fileProgress[task.metaData] = 1;
+      }
     }
     // Start from the last known progress, so reopening the app doesn't drop
     // the bar back to the finished files only.
