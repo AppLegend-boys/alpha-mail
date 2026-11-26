@@ -12,6 +12,26 @@ import 'package:alpha_mail/voice/tts.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('speechSentences cuts at sentence ends and drops empty ones', () {
+    expect(speechSentences('안녕하세요. 회의는 3시예요!\n\n내일 봬요?'), [
+      '안녕하세요.',
+      '회의는 3시예요!',
+      '내일 봬요?',
+    ]);
+    expect(speechSentences(speakable('🙂 https://a.b/c 🙂')), ['링크']);
+    expect(speechSentences(speakable('🙂 ━━━')), isEmpty);
+    expect(speechSentences(''), isEmpty);
+    // A long line without stops still comes out, within the engine cap.
+    final long = speechSentences('가' * 2500).toList();
+    expect(long.join(), '가' * 2500);
+    expect(long.every((s) => s.length <= 1000), isTrue);
+    // Decimals and versions are not sentence ends.
+    expect(speechSentences('3.5% 올랐어요. v1.2 나왔어요.'), [
+      '3.5% 올랐어요.',
+      'v1.2 나왔어요.',
+    ]);
+  });
+
   test('자동 실행 asks once a day, only with a device picked', () {
     final morning = DateTime(2026, 11, 11, 8);
     const on = AppSettings(autoRun: true, autoDevice: 'AA:BB');

@@ -1,53 +1,183 @@
-import 'dart:io';
+import 'dart:async';
+import 'dart:collection';
+import 'dart:isolate';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_tts/flutter_tts.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
-/// Reads text aloud with the phone's built-in voice. On Android only offline
-/// voices are used: a network voice sends the text (the mail itself) to the
-/// engine's server. iOS voices always run on the device.
+import 'read_model.dart';
+
+/// Runs Supertonic on its own isolate so voicing a sentence never freezes
+/// the UI. Each request writes one WAV file there; the reply says whether it
+/// holds any sound.
+class _TtsWorker {
+  _TtsWorker._(this._inbox, this._outbox, this._waiting, this._died);
+
+  final ReceivePort _inbox;
+  final SendPort _outbox;
+  final Queue<Completer<bool>> _waiting;
+
+  /// Completes once the isolate has crashed or exited.
+  final Completer<void> _died;
+
+  static Future<_TtsWorker> spawn(sherpa.OfflineTtsConfig config) async {
+    final inbox = ReceivePort();
+    final ready = Completer<SendPort>();
+    final waiting = Queue<Completer<bool>>();
+    final died = Completer<void>();
+    inbox.listen((message) {
+      if (message is bool && ready.isCompleted) {
+        if (waiting.isNotEmpty) waiting.removeFirst().complete(message);
+      } else if (message is SendPort) {
+        ready.complete(message);
+      } else {
+        // An init error (String), a crash ([error, stack]) or the exit (null).
+        if (!ready.isCompleted) ready.completeError(Exception(message));
+        if (!died.isCompleted) died.complete();
+        for (final result in waiting) {
+          result.complete(false);
+        }
+        waiting.clear();
+      }
+    });
+    await Isolate.spawn(
+      _run,
+      (inbox.sendPort, config),
+      onError: inbox.sendPort,
+      onExit: inbox.sendPort,
+    );
+    try {
+      return _TtsWorker._(inbox, await ready.future, waiting, died);
+    } catch (_) {
+      inbox.close();
+      rethrow;
+    }
+  }
+
+  /// Voices [text] with speaker [sid] into a WAV at [path].
+  Future<bool> voice(String text, int sid, String path) {
+    if (_died.isCompleted) return Future.value(false);
+    final result = Completer<bool>();
+    _waiting.add(result);
+    _outbox.send((text, sid, path));
+    return result.future;
+  }
+
+  /// Frees the native model inside the worker; the isolate then exits.
+  void dispose() {
+    _outbox.send(null);
+    _inbox.close();
+    for (final result in _waiting) {
+      result.complete(false);
+    }
+    _waiting.clear();
+  }
+
+  static void _run((SendPort, sherpa.OfflineTtsConfig) args) {
+    final (reply, config) = args;
+    final sherpa.OfflineTts tts;
+    try {
+      sherpa.initBindings();
+      tts = sherpa.OfflineTts(config);
+    } catch (error) {
+      reply.send('$error');
+      return;
+    }
+    final inbox = ReceivePort();
+    reply.send(inbox.sendPort);
+    inbox.listen((message) {
+      if (message is! (String, int, String)) {
+        tts.free();
+        inbox.close();
+        return;
+      }
+      final (text, sid, path) = message;
+      final audio = tts.generateWithConfig(
+        text: text,
+        config: sherpa.OfflineTtsGenerationConfig(
+          sid: sid,
+          extra: const {'lang': 'ko'},
+        ),
+      );
+      reply.send(
+        audio.samples.isNotEmpty &&
+            sherpa.writeWave(
+              filename: path,
+              samples: audio.samples,
+              sampleRate: audio.sampleRate,
+            ),
+      );
+    });
+  }
+}
+
+/// Reads text aloud with Supertonic 3, on the phone: the text never leaves
+/// it. Sentence by sentence, voicing the next while the current one plays.
 class Reader {
-  Reader._();
+  Reader._() {
+    _player.onPlayerComplete.listen((_) => _endPlay());
+    // Set once, before anything records: the plugin resets Android's audio
+    // mode whenever the context changes, which would break the
+    // in-communication recording that hears 그만 while reading. Play and
+    // record share the iOS session for the same reason; A2DP keeps
+    // Bluetooth output at full quality.
+    _player.setAudioContext(
+      AudioContext(
+        android: const AudioContextAndroid(
+          contentType: AndroidContentType.speech,
+          usageType: AndroidUsageType.media,
+          audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.playAndRecord,
+          options: const {
+            AVAudioSessionOptions.defaultToSpeaker,
+            AVAudioSessionOptions.allowBluetoothA2DP,
+          },
+        ),
+      ),
+    );
+  }
   static final instance = Reader._();
 
-  final _tts = FlutterTts();
+  final _player = AudioPlayer();
 
   /// True while something is being read.
   final speaking = ValueNotifier(false);
 
-  /// Why reading can't work on this phone, or null once it's set up.
-  Future<String?>? _ready;
+  /// Supertonic speaker id, an index into [readVoices]. Takes effect from
+  /// the next sentence; the model stays loaded.
+  int voice = 0;
 
-  /// Bumped by every speak/stop so an older read stops between parts.
+  /// The loaded model, or why there is none. Kept once loaded.
+  Future<(_TtsWorker?, String?)>? _loading;
+
+  /// Bumped by every speak/stop so an older read stops between sentences
+  /// and drops what it was still voicing.
   int _run = 0;
 
-  Future<String?> _setup() async {
-    await _tts.awaitSpeakCompletion(true);
-    if (Platform.isIOS) {
-      await _tts.setIosAudioCategory(
-        IosTextToSpeechAudioCategory.playback,
-        [],
-        IosTextToSpeechAudioMode.spokenAudio,
-      );
-      await _tts.setLanguage('ko-KR');
-      return null;
+  /// Completes when the current sentence ends or is stopped.
+  Completer<void>? _playing;
+
+  /// Alternates WAV files so the next is written while one plays.
+  int _file = 0;
+
+  /// What [speak] returns without the model.
+  static const noModel = '읽기 목소리 모델을 받아 주세요. (V-01)';
+
+  /// What [speak] returns when the model is there but won't load.
+  static const loadFailed = '읽기 목소리를 불러오지 못했어요. (V-02)';
+
+  Future<(_TtsWorker?, String?)> _load() async {
+    const model = ReadModel.supertonic;
+    if (!await model.downloaded) return (null, noModel);
+    try {
+      return (await _TtsWorker.spawn(model.config(await model.dir)), null);
+    } catch (_) {
+      return (null, loadFailed);
     }
-    final voices = [
-      for (final v in (await _tts.getVoices as List?) ?? const [])
-        Map<String, String>.from(v as Map),
-    ];
-    final offline = voices.where(
-      (v) =>
-          (v['locale'] ?? '').startsWith('ko') &&
-          v['network_required'] == '0' &&
-          !(v['features'] ?? '').split('\t').contains('notInstalled'),
-    );
-    if (offline.isEmpty) {
-      return '한국어 오프라인 음성이 없어요. (V-01)';
-    }
-    final voice = offline.first;
-    await _tts.setVoice({'name': voice['name']!, 'locale': voice['locale']!});
-    return null;
   }
 
   /// Reads [text], then [then] once it's ready, cutting off whatever was
@@ -56,13 +186,16 @@ class Reader {
   /// it was read to the end.
   Future<String?> speak(String text, {Future<String>? then}) async {
     final run = ++_run;
-    await _tts.stop();
-    final problem = await (_ready ??= _setup());
-    if (problem != null) return problem;
+    await _stopPlaying();
+    final (worker, problem) = await (_loading ??= _load());
+    if (worker == null) {
+      _loading = null; // Try again next time: it may be downloaded by then.
+      return run == _run ? problem : cut;
+    }
     if (run != _run) return cut;
     speaking.value = true;
-    await _say(text, run);
-    if (then != null && run == _run) await _say(await then, run);
+    await _say(worker, text, run);
+    if (then != null && run == _run) await _say(worker, await then, run);
     if (run != _run) return cut;
     speaking.value = false;
     return null;
@@ -71,17 +204,49 @@ class Reader {
   /// What [speak] returns when it was cut off; not a problem to show.
   static const cut = 'cut';
 
-  Future<void> _say(String text, int run) async {
-    for (final part in speechParts(speakable(text))) {
-      if (run != _run) return;
-      await _tts.speak(part);
+  Future<void> _say(_TtsWorker worker, String text, int run) async {
+    final sentences = speechSentences(speakable(text)).toList();
+    final dir = (await getTemporaryDirectory()).path;
+    Future<String?> voiced(String sentence) async {
+      final path = '$dir/read-${_file++ % 2}.wav';
+      return await worker.voice(sentence, voice, path) ? path : null;
     }
+
+    var next = sentences.isEmpty ? null : voiced(sentences.first);
+    for (var i = 0; i < sentences.length; i++) {
+      final path = await next!;
+      if (run != _run) return;
+      next = i + 1 < sentences.length ? voiced(sentences[i + 1]) : null;
+      if (path == null) continue;
+      _playing = Completer();
+      await _player.play(DeviceFileSource(path));
+      await _playing!.future;
+      if (run != _run) return;
+    }
+  }
+
+  void _endPlay() {
+    if (_playing case final p? when !p.isCompleted) p.complete();
+  }
+
+  Future<void> _stopPlaying() async {
+    _endPlay();
+    await _player.stop();
   }
 
   Future<void> stop() async {
     _run++;
     speaking.value = false;
-    await _tts.stop();
+    await _stopPlaying();
+  }
+
+  /// Stops and frees the model, e.g. before its files are deleted. The
+  /// next [speak] loads it again.
+  Future<void> unload() async {
+    await stop();
+    final loading = _loading;
+    _loading = null;
+    (await loading)?.$1?.dispose();
   }
 }
 
@@ -108,6 +273,18 @@ Iterable<String> speechParts(String text, {int max = 1000}) sync* {
     if (line.isNotEmpty) buffer.writeln(line);
   }
   if (buffer.isNotEmpty) yield buffer.toString();
+}
+
+/// [speechParts] cut further into sentences and lines, so the first one is
+/// voiced quickly and the next is made while it plays. A stop needs a space
+/// after it, which keeps 3.5 and v1.2 whole.
+@visibleForTesting
+Iterable<String> speechSentences(String text) sync* {
+  for (final part in speechParts(text)) {
+    for (final s in part.split(RegExp(r'(?<=[.?!])\s+|\n'))) {
+      if (s.trim().isNotEmpty) yield s.trim();
+    }
+  }
 }
 
 /// A mail body as read aloud: without the quoted mail it answers, the
