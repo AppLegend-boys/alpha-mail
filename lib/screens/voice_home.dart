@@ -755,10 +755,13 @@ class _VoiceHomeState extends State<VoiceHome> {
         ? widget.downloads.downloading
         : null;
     final noMic = _s.error && _s.status == Recognizer.noMic;
+    final installing = widget.downloads.readInstalling;
 
     // A: what the big mic does.
     final (big, hint) = waiting != null
         ? ('음성 모델 받는 중', '다 받으면 눌러서 말할 수 있어요')
+        : installing != null
+        ? (installing, '다 받으면 눌러서 말할 수 있어요')
         : _s.busy
         ? (_s.status, '처음 한 번만 조금 걸려요')
         : needsModel
@@ -799,7 +802,7 @@ class _VoiceHomeState extends State<VoiceHome> {
           VoiceStep.failed,
         ].contains(_step);
     final micFill = needsModel || noMic ? colors.outline : colors.primary;
-    final onTap = !on && (_s.busy || waiting != null)
+    final onTap = !on && (_s.busy || waiting != null || installing != null)
         ? null
         : on
         ? _tapPill

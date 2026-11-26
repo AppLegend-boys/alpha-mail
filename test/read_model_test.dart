@@ -37,4 +37,13 @@ void main() {
     );
     expect(readVoices, hasLength(10));
   });
+
+  test('reading waits, with a note, while the read voice installs', () {
+    final downloads = ModelDownloads(onDone: (_) async {});
+    expect(downloads.readInstalling, isNull);
+    downloads.downloading = SpeechModel.senseVoice;
+    expect(downloads.readInstalling, isNull);
+    downloads.downloading = ReadModel.supertonic;
+    expect(downloads.readInstalling, '읽기 목소리 설치 중 0%');
+  });
 }

@@ -38,6 +38,12 @@ class ModelDownloads extends ChangeNotifier with SafeNotifier {
   /// What the download banner shows: the running download, or a failed one.
   DownloadModel? get shown => downloading ?? failed;
 
+  /// While the read voice downloads, what to show where reading would start
+  /// (the app can't speak yet, so those features wait); null otherwise.
+  String? get readInstalling => downloading == ReadModel.supertonic
+      ? '읽기 목소리 설치 중 ${(fraction * 100).floor()}%'
+      : null;
+
   int get filesDone => _fileProgress.values.where((p) => p == 1).length;
 
   double get fraction {

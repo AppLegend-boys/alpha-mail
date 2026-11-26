@@ -37,6 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late final _downloads = ModelDownloads(
     onDone: (m) async {
       if (m is SpeechModel) await _speech.switchWhenFree(m);
+      _autoRun(); // It waited for the read voice too.
     },
   );
   final _inbox = MailInbox();
@@ -129,6 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
         !_mailLoaded ||
         _inbox.loading ||
         !_speech.loaded ||
+        _downloads.readInstalling != null ||
         _speech.busy ||
         _speech.listening ||
         _asking ||
@@ -517,7 +519,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final waiting = needsModel && _downloads.downloading is SpeechModel
         ? _downloads.downloading
         : null;
-    final onMic = _speech.busy || waiting != null
+    // Nothing to answer with until the read voice lands, so talking waits.
+    final installing = _downloads.readInstalling;
+    final onMic = _speech.busy || waiting != null || installing != null
         ? null
         : _speech.loaded
         ? _talk
@@ -532,6 +536,8 @@ class _HomeScreenState extends State<HomeScreen> {
             '${waiting.label} 모델 ${(_downloads.fraction * 100).floor()}% 받았어요',
             '다 받으면 눌러서 말할 수 있어요',
           )
+        : installing != null
+        ? (installing, '다 받으면 눌러서 말할 수 있어요')
         : needsModel
         ? ('${_speech.model.label} 모델 내려받기', '${_speech.model.size}를 한 번 내려받아요')
         : _asking
