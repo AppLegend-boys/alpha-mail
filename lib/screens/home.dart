@@ -34,7 +34,11 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _speech = Recognizer();
-  late final _downloads = ModelDownloads(onDone: _speech.switchWhenFree);
+  late final _downloads = ModelDownloads(
+    onDone: (m) async {
+      if (m is SpeechModel) await _speech.switchWhenFree(m);
+    },
+  );
   final _inbox = MailInbox();
   final _content = GlobalKey<NavigatorState>();
   AppSettings _settings = const AppSettings();
