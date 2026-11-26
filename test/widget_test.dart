@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:alpha_mail/voice/model_downloads.dart';
 import 'package:alpha_mail/voice/speech.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/compose.dart';
@@ -10,9 +11,33 @@ import 'package:alpha_mail/screens/mail_view.dart';
 import 'package:alpha_mail/screens/settings.dart';
 import 'package:alpha_mail/screens/voice_home.dart';
 import 'package:alpha_mail/voice/tts.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('V-01 offers the read model download instead of a snackbar', (
+    tester,
+  ) async {
+    ModelDownloads.current = ModelDownloads(onDone: (_) async {});
+    addTearDown(() => ModelDownloads.current = null);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showProblem(context, Reader.noModel),
+              child: const Text('read'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('read'));
+    await tester.pumpAndSettle();
+    expect(find.text('읽기 목소리 모델을 내려받을까요?'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   test('AppSettings keeps the read voice', () {
     final json = jsonDecode(jsonEncode(const AppSettings(readVoice: 7).toJson()));
     expect(AppSettings.fromJson(json as Map<String, dynamic>).readVoice, 7);
