@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'dart:io';
+
 import '../voice/model_downloads.dart';
+import '../voice/read_model.dart';
 import '../voice/speech.dart';
+import '../voice/tts.dart';
 import '../widgets.dart';
 
 /// Loads [m], or asks to download it first. The current model stays in use
@@ -56,6 +60,67 @@ Future<void> requestDownload(
   if (ok == true) await downloads.start(model);
 }
 
+/// Asks, then hands the read voice's files to the OS downloader.
+Future<void> requestReadDownload(
+  BuildContext context,
+  ModelDownloads downloads,
+) async {
+  if (downloads.downloading case final busyWith?) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${busyWith.label} 모델을 받는 중이에요. 다 받은 뒤에 받아 주세요.')),
+    );
+    return;
+  }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('읽기 목소리 모델을 내려받을까요?'),
+      content: const Text(
+        '메일을 읽어 주는 Supertonic 목소리 파일 약 400MB를 한 번 내려받아요. '
+        'Wi-Fi 연결을 권장해요.\n\n'
+        '화면이 꺼지거나 다른 앱을 써도 계속 받아요. '
+        '받은 뒤에는 인터넷 없이 이 휴대폰 안에서만 읽어요.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('나중에'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('내려받기'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) await downloads.start(ReadModel.supertonic);
+}
+
+/// Asks before deleting a model of [label] taking [size].
+Future<bool> confirmDelete(
+  BuildContext context,
+  String label,
+  String size,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('$label 모델을 삭제할까요?'),
+        content: Text('휴대폰 공간 $size가 비워져요. 다시 쓰려면 새로 내려받아야 해요.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    ) ==
+    true;
+
 /// 음성 설정: pick, download or delete a speech model.
 class VoiceSettingsScreen extends StatelessWidget {
   const VoiceSettingsScreen({
@@ -101,17 +166,7 @@ class VoiceSettingsScreen extends StatelessWidget {
                 _modelRow(context, m, colors, locked),
             ],
           ),
-          MenuGroup(
-            header: '읽어 주는 목소리',
-            children: [
-              MenuRow(
-                '휴대폰 내장 한국어',
-                '오프라인 목소리만 써요',
-                icon: Icons.volume_up_rounded,
-                trailing: StatusChip('변경 곧 지원', colors.onSurfaceVariant),
-              ),
-            ],
-          ),
+          MenuGroup(header: '읽어 주는 목소리', children: [_readRow(context, colors)]),
         ],
       );
     },
@@ -119,24 +174,7 @@ class VoiceSettingsScreen extends StatelessWidget {
 
   /// Deletes [model]'s files after asking.
   Future<void> _delete(BuildContext context, SpeechModel model) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('${model.label} 모델을 삭제할까요?'),
-        content: Text('휴대폰 공간 ${model.size}가 비워져요. 다시 쓰려면 새로 내려받아야 해요.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('삭제'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    if (!await confirmDelete(context, model.label, model.size)) return;
     final deleted = await speech.delete(
       model,
       removed: () => downloads.forget(model),
@@ -146,6 +184,51 @@ class VoiceSettingsScreen extends StatelessWidget {
         SnackBar(content: Text('${model.label} 모델을 삭제하지 못했어요. 다시 시도해 주세요.')),
       );
     }
+  }
+
+  /// The read voice: download it, or delete it once it's on the phone.
+  Widget _readRow(BuildContext context, ColorScheme colors) {
+    const model = ReadModel.supertonic;
+    final onPhone = downloads.onPhone.contains(model);
+    return MenuRow(
+      'Supertonic',
+      onPhone ? '휴대폰 안에서 만든 목소리로 읽어요' : '메일을 읽으려면 한 번 내려받아요 · ${model.size}',
+      icon: Icons.volume_up_rounded,
+      trailing: downloads.downloading == model
+          // The banner above has the progress and 취소.
+          ? Text('내려받는 중…', style: TextStyle(color: colors.onSurfaceVariant))
+          : onPhone
+          ? TextButton.icon(
+              onPressed: () => _deleteRead(context),
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('삭제'),
+              style: TextButton.styleFrom(foregroundColor: colors.error),
+            )
+          : OutlinedButton.icon(
+              onPressed: downloads.downloading != null
+                  ? null
+                  : () => requestReadDownload(context, downloads),
+              icon: const Icon(Icons.download_rounded),
+              label: const Text('내려받기'),
+            ),
+    );
+  }
+
+  Future<void> _deleteRead(BuildContext context) async {
+    const model = ReadModel.supertonic;
+    if (!await confirmDelete(context, model.label, model.size)) return;
+    try {
+      // The loaded model holds its files open.
+      await Reader.instance.unload();
+      await Directory(await model.dir).delete(recursive: true);
+    } on FileSystemException {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${model.label} 모델을 삭제하지 못했어요. 다시 시도해 주세요.')),
+        );
+      }
+    }
+    await downloads.forget(model);
   }
 
   /// One model in the 말 알아듣기 group: name, size and what it's good for,
