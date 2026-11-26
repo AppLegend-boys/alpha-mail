@@ -514,7 +514,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final voice = !isDesktop && _settings.screenMode == 'voice';
     final needsModel = !_speech.busy && !_speech.loaded;
     // Nothing to talk with until this download lands, so the mic waits.
-    final waiting = needsModel ? _downloads.downloading : null;
+    final waiting = needsModel && _downloads.downloading is SpeechModel
+        ? _downloads.downloading
+        : null;
     final onMic = _speech.busy || waiting != null
         ? null
         : _speech.loaded

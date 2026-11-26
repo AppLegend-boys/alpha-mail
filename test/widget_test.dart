@@ -56,7 +56,14 @@ void main() {
     // A long line without stops still comes out, within the engine cap.
     final long = speechSentences('가' * 2500).toList();
     expect(long.join(), '가' * 2500);
-    expect(long.every((s) => s.length <= 1000), isTrue);
+    expect(long.every((s) => s.length <= 200), isTrue);
+    // A long run without stops is cut near 200 chars at a space or comma,
+    // so the first sound and a 그만 never wait on a huge sentence.
+    final words = List.filled(120, '회의는').join(' ');
+    final cut = speechSentences(words).toList();
+    expect(cut.length, greaterThan(1));
+    expect(cut.every((s) => s.length <= 200), isTrue);
+    expect(cut.join(' '), words);
     // Decimals and versions are not sentence ends.
     expect(speechSentences('3.5% 올랐어요. v1.2 나왔어요.'), [
       '3.5% 올랐어요.',

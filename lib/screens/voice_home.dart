@@ -751,7 +751,9 @@ class _VoiceHomeState extends State<VoiceHome> {
     final inbox = widget.inbox;
     final noAccounts = inbox.accounts.isEmpty;
     final needsModel = !_s.busy && !_s.loaded;
-    final waiting = needsModel ? widget.downloads.downloading : null;
+    final waiting = needsModel && widget.downloads.downloading is SpeechModel
+        ? widget.downloads.downloading
+        : null;
     final noMic = _s.error && _s.status == Recognizer.noMic;
 
     // A: what the big mic does.

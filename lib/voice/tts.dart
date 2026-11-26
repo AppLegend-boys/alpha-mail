@@ -10,14 +10,14 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'read_model.dart';
 
 /// Runs Supertonic on its own isolate so voicing a sentence never freezes
-/// the UI. Each request writes one WAV file there; the reply says whether it
-/// holds any sound.
+/// the UI. Each request writes one WAV file there; the reply is how long it
+/// plays, zero when it holds no sound.
 class _TtsWorker {
   _TtsWorker._(this._inbox, this._outbox, this._waiting, this._died);
 
   final ReceivePort _inbox;
   final SendPort _outbox;
-  final Queue<Completer<bool>> _waiting;
+  final Queue<Completer<Duration>> _waiting;
 
   /// Completes once the isolate has crashed or exited.
   final Completer<void> _died;
@@ -25,11 +25,13 @@ class _TtsWorker {
   static Future<_TtsWorker> spawn(sherpa.OfflineTtsConfig config) async {
     final inbox = ReceivePort();
     final ready = Completer<SendPort>();
-    final waiting = Queue<Completer<bool>>();
+    final waiting = Queue<Completer<Duration>>();
     final died = Completer<void>();
     inbox.listen((message) {
-      if (message is bool && ready.isCompleted) {
-        if (waiting.isNotEmpty) waiting.removeFirst().complete(message);
+      if (message is int && ready.isCompleted) {
+        if (waiting.isNotEmpty) {
+          waiting.removeFirst().complete(Duration(microseconds: message));
+        }
       } else if (message is SendPort) {
         ready.complete(message);
       } else {
@@ -37,7 +39,7 @@ class _TtsWorker {
         if (!ready.isCompleted) ready.completeError(Exception(message));
         if (!died.isCompleted) died.complete();
         for (final result in waiting) {
-          result.complete(false);
+          result.complete(Duration.zero);
         }
         waiting.clear();
       }
@@ -57,9 +59,9 @@ class _TtsWorker {
   }
 
   /// Voices [text] with speaker [sid] into a WAV at [path].
-  Future<bool> voice(String text, int sid, String path) {
-    if (_died.isCompleted) return Future.value(false);
-    final result = Completer<bool>();
+  Future<Duration> voice(String text, int sid, String path) {
+    if (_died.isCompleted) return Future.value(Duration.zero);
+    final result = Completer<Duration>();
     _waiting.add(result);
     _outbox.send((text, sid, path));
     return result.future;
@@ -70,7 +72,7 @@ class _TtsWorker {
     _outbox.send(null);
     _inbox.close();
     for (final result in _waiting) {
-      result.complete(false);
+      result.complete(Duration.zero);
     }
     _waiting.clear();
   }
@@ -101,13 +103,19 @@ class _TtsWorker {
           extra: const {'lang': 'ko'},
         ),
       );
+      final written =
+          audio.samples.isNotEmpty &&
+          sherpa.writeWave(
+            filename: path,
+            samples: audio.samples,
+            sampleRate: audio.sampleRate,
+          );
       reply.send(
-        audio.samples.isNotEmpty &&
-            sherpa.writeWave(
-              filename: path,
-              samples: audio.samples,
-              sampleRate: audio.sampleRate,
-            ),
+        written
+            ? audio.samples.length *
+                  Duration.microsecondsPerSecond ~/
+                  audio.sampleRate
+            : 0,
       );
     });
   }
@@ -117,7 +125,11 @@ class _TtsWorker {
 /// it. Sentence by sentence, voicing the next while the current one plays.
 class Reader {
   Reader._() {
-    _player.onPlayerComplete.listen((_) => _endPlay());
+    // An error event would otherwise leave a sentence waiting forever.
+    _player.onPlayerComplete.listen(
+      (_) => _endPlay(),
+      onError: (_) => _endPlay(),
+    );
     // Set once, before anything records: the plugin resets Android's audio
     // mode whenever the context changes, which would break the
     // in-communication recording that hears 그만 while reading. Play and
@@ -209,20 +221,29 @@ class Reader {
   Future<void> _say(_TtsWorker worker, String text, int run, int sid) async {
     final sentences = speechSentences(speakable(text)).toList();
     final dir = (await getTemporaryDirectory()).path;
-    Future<String?> voiced(String sentence) async {
+    Future<(String, Duration)> voiced(String sentence) async {
       final path = '$dir/read-${_file++ % 2}.wav';
-      return await worker.voice(sentence, sid, path) ? path : null;
+      return (path, await worker.voice(sentence, sid, path));
     }
 
     var next = sentences.isEmpty ? null : voiced(sentences.first);
     for (var i = 0; i < sentences.length; i++) {
-      final path = await next!;
+      final (path, length) = await next!;
       if (run != _run) return;
       next = i + 1 < sentences.length ? voiced(sentences[i + 1]) : null;
-      if (path == null) continue;
-      _playing = Completer();
-      await _player.play(DeviceFileSource(path));
-      await _playing!.future;
+      if (length == Duration.zero) continue;
+      final playing = _playing = Completer();
+      try {
+        await _player.play(DeviceFileSource(path));
+        // Android pauses without telling on a lost or refused audio focus
+        // (a call, another app's music), and no completion ever comes.
+        await playing.future.timeout(
+          length + const Duration(seconds: 2),
+          onTimeout: _player.stop,
+        );
+      } catch (_) {
+        // A player error: skip the sentence rather than hang the read.
+      }
       if (run != _run) return;
     }
   }
@@ -277,14 +298,27 @@ Iterable<String> speechParts(String text, {int max = 1000}) sync* {
   if (buffer.isNotEmpty) yield buffer.toString();
 }
 
-/// [speechParts] cut further into sentences and lines, so the first one is
-/// voiced quickly and the next is made while it plays. A stop needs a space
+/// [speechParts] cut further into sentences and lines, and a run without
+/// stops near [max] chars at a comma or space, so the first sound comes
+/// quickly, the next is made while one plays, and a cut-off read leaves at
+/// most one short sentence for the voice to finish. A stop needs a space
 /// after it, which keeps 3.5 and v1.2 whole.
 @visibleForTesting
-Iterable<String> speechSentences(String text) sync* {
+Iterable<String> speechSentences(String text, {int max = 200}) sync* {
   for (final part in speechParts(text)) {
-    for (final s in part.split(RegExp(r'(?<=[.?!])\s+|\n'))) {
-      if (s.trim().isNotEmpty) yield s.trim();
+    for (var s in part.split(RegExp(r'(?<=[.?!])\s+|\n'))) {
+      s = s.trim();
+      while (s.length > max) {
+        final head = s.substring(0, max);
+        final at = [
+          head.lastIndexOf(', '),
+          head.lastIndexOf(' '),
+        ].reduce((a, b) => a > b ? a : b);
+        final end = at > 0 ? at + (head.startsWith(', ', at) ? 1 : 0) : max;
+        yield s.substring(0, end).trim();
+        s = s.substring(end).trim();
+      }
+      if (s.isNotEmpty) yield s;
     }
   }
 }
