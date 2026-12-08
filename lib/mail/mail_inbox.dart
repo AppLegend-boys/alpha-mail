@@ -118,9 +118,16 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   /// UIDs already put to the model, so each mail is judged once.
   final _judged = <MailAccount, Set<int>>{};
 
-  /// Adds the unread mails the model finds important to those the rules
-  /// found. Without the model, or if it fails, the rules stand alone.
-  Future<void> judgeImportance(MailAccount account) async {
+  /// The judging in line, so the model has one request of ours at a time: a
+  /// voice command or a summary then waits for one mail at most.
+  Future<void> _judging = Future.value();
+
+  /// Adds what the model finds among the unread to what the rules found.
+  /// Without the model, or if it fails, the rules stand alone.
+  Future<void> judgeImportance(MailAccount account) =>
+      _judging = _judging.then((_) => _judgeUnread(account));
+
+  Future<void> _judgeUnread(MailAccount account) async {
     final judged = _judged[account] ??= {};
     final asked = [
       for (final m in unread[account.address] ?? const <Mail>[])
@@ -129,32 +136,38 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
           m,
     ];
     if (asked.isEmpty) return;
-    final uids = [for (final m in asked) m.uid!];
-    judged.addAll(uids);
     final clock = Stopwatch()..start();
+    var important = 0, ads = 0, unusable = 0;
     try {
-      final answer = await _judge(importancePrompt(asked));
-      final found = answer == null ? null : parseJudged(answer, asked.length);
-      if (found == null) {
-        // No model, or no usable answer: ask again next time.
-        judged.removeAll(uids);
-        return;
+      for (final mail in asked) {
+        if (!accounts.contains(account)) return;
+        final answer = await _judge(importancePrompt(mail));
+        if (answer == null) return;
+        // An unusable answer is asked again on a later fetch.
+        final verdict = parseVerdict(answer);
+        if (verdict == null) {
+          unusable++;
+          continue;
+        }
+        judged.add(mail.uid!);
+        if (verdict == MailKind.important) {
+          account.aiImportant = {...account.aiImportant, mail.uid!};
+          important++;
+        } else if (verdict == MailKind.promo) {
+          account.aiAds = {...account.aiAds, mail.uid!};
+          ads++;
+        } else {
+          continue;
+        }
+        notifyListeners();
       }
       // Counts only: mail text stays out of the log.
       debugPrint(
-        'importance: ${asked.length} mails, ${found.important.length} '
-        'important, ${found.ads.length} ads, '
+        'importance: ${asked.length} mails, $important important, $ads ads, '
+        '$unusable unusable, '
         '${clock.elapsedMilliseconds}ms',
       );
-      if (found.important.isEmpty && found.ads.isEmpty) return;
-      account.aiImportant = {
-        ...account.aiImportant,
-        for (final i in found.important) uids[i],
-      };
-      account.aiAds = {...account.aiAds, for (final i in found.ads) uids[i]};
-      notifyListeners();
     } catch (e) {
-      judged.removeAll(uids);
       debugPrint('importance of ${account.service.label} not judged: $e');
     }
   }

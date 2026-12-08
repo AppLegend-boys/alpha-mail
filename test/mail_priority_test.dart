@@ -117,79 +117,81 @@ void aiTests() {
     account.aiAds = {};
   });
 
-  test('AI 답에서 있는 번호만 받음', () {
-    final judged = parseJudged('{"important":[0,2,9,-1],"ads":[1]}', 3)!;
-    expect(judged.important, [0, 2]);
-    expect(judged.ads, [1]);
-    expect(parseJudged('```json\n{"important":[1]}\n```', 3)!.important, [1]);
-    expect(parseJudged('{"important":"1","ads":[]}', 3)!.important, isEmpty);
-    // Not an answer at all, unlike one that picks nothing.
-    expect(parseJudged('모르겠어요', 3), isNull);
-    expect(parseJudged('{"important":[1', 3), isNull);
-    expect(parseJudged('{"action":"read"}', 3), isNull);
+  /// Answers by the subject in the prompt's last "제목:" line.
+  MailInbox judging(Map<String, String> answers, [List<String>? asked]) =>
+      MailInbox(
+        judge: (prompt) async {
+          final subject = prompt
+              .split('\n')
+              .lastWhere((line) => line.startsWith('제목: '))
+              .substring(4);
+          asked?.add(subject);
+          return answers[subject] ?? '보통';
+        },
+      )..accounts = [account];
+
+  test('AI 답은 세 낱말 중 하나만 받음', () {
+    expect(parseVerdict('중요'), MailKind.important);
+    expect(parseVerdict(' 광고.\n'), MailKind.promo);
+    expect(parseVerdict('답: "보통"'), MailKind.normal);
+    expect(parseVerdict('중요하지 않아요'), isNull);
+    expect(parseVerdict('중요, 광고'), isNull);
+    expect(parseVerdict(''), isNull);
   });
 
-  test('형식에 안 맞는 답이면 다음에 다시 물음', () async {
-    var calls = 0;
-    final inbox = MailInbox(
-      judge: (_) async => ++calls == 1 ? '모르겠어요' : '{"important":[0]}',
-    )..accounts = [account];
-    inbox.unread[account.address] = [unread(1, '회의')];
-    await inbox.judgeImportance(account);
-    await inbox.judgeImportance(account);
-    expect(account.aiImportant, {1});
-  });
-
-  test('AI가 본 광고는 광고 표시만 하고 맨 뒤에 읽음', () async {
-    final inbox = MailInbox(judge: (_) async => '{"important":[2],"ads":[0,2]}')
-      ..accounts = [account];
+  test('한 통씩 묻고, (광고)는 묻지 않고, 한 번 본 메일은 다시 묻지 않음', () async {
+    final asked = <String>[];
+    final inbox = judging({'빌드 실패': '중요', '여름 특가': '광고'}, asked);
     inbox.unread[account.address] = [
       unread(1, '여름 특가'),
-      unread(2, '안부'),
-      unread(3, '빌드 실패'),
+      unread(2, '(광고) 할인'),
+      unread(3, '안부'),
+      unread(4, '빌드 실패'),
     ];
     await inbox.judgeImportance(account);
-    expect(mailKind(inbox.mails.first), MailKind.promo);
-    // Picked as both: important wins.
+    await inbox.judgeImportance(account);
+    expect(asked, ['여름 특가', '안부', '빌드 실패']);
+    // The model's ad is still read, last; the marked one never.
     expect(inbox.toRead.map((m) => m.subject), ['빌드 실패', '안부', '여름 특가']);
   });
 
-  test('AI가 고른 메일은 중요, 광고는 묻지 않고 한 번 본 메일은 다시 묻지 않음', () async {
-    final prompts = <String>[];
-    final inbox = MailInbox(
-      judge: (prompt) async {
-        prompts.add(prompt);
-        return '{"important":[1]}';
-      },
-    )..accounts = [account];
-    inbox.unread[account.address] = [
-      unread(1, '소식지'),
-      unread(2, '(광고) 할인'),
-      unread(3, '빌드 실패'),
-    ];
-    await inbox.judgeImportance(account);
-    await inbox.judgeImportance(account);
-    expect(prompts, hasLength(1));
-    expect(prompts.single, isNot(contains('할인')));
-    expect(inbox.toRead.map((m) => m.subject), ['빌드 실패', '소식지']);
-  });
-
-  test('모델이 없거나 실패하면 다음에 다시 시도', () async {
-    String? answer;
-    var calls = 0;
+  test('AI에게는 한 번에 하나만 걸어 둠', () async {
+    var running = 0, most = 0;
+    final other = MailAccount('other', 'pw');
     final inbox = MailInbox(
       judge: (_) async {
-        calls++;
-        if (calls == 2) throw StateError('gpu');
-        return answer;
+        most = ++running > most ? running : most;
+        await Future<void>.delayed(Duration.zero);
+        running--;
+        return '보통';
+      },
+    )..accounts = [account, other];
+    inbox.unread[account.address] = [unread(1, 'a'), unread(2, 'b')];
+    inbox.unread[other.address] = [
+      Mail('', 'c', '', '', '', account: other, uid: 1),
+    ];
+    await Future.wait([
+      inbox.judgeImportance(account),
+      inbox.judgeImportance(other),
+    ]);
+    expect(most, 1);
+  });
+
+  test('모델이 없거나 실패하거나 답이 이상하면 다음에 다시 물음', () async {
+    var calls = 0;
+    final inbox = MailInbox(
+      judge: (_) async => switch (++calls) {
+        1 => null,
+        2 => throw StateError('gpu'),
+        3 => '모르겠어요',
+        _ => '중요',
       },
     )..accounts = [account];
     inbox.unread[account.address] = [unread(1, '회의')];
-    await inbox.judgeImportance(account);
-    await inbox.judgeImportance(account);
-    answer = '{"important":[0]}';
-    await inbox.judgeImportance(account);
-    expect(calls, 3);
+    for (var i = 0; i < 4; i++) {
+      await inbox.judgeImportance(account);
+    }
+    expect(calls, 4);
     expect(account.aiImportant, {1});
   });
 
