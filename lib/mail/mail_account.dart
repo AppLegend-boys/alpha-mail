@@ -110,6 +110,9 @@ class MailAccount {
   /// a new refresh token on each use, so this can change ([onRenewed]).
   String secret;
 
+  /// Lower-case addresses the user has recently written to; not saved.
+  Set<String> sentTo = const {};
+
   /// Called after [secret] changes, to save the new one.
   static void Function()? onRenewed;
 
@@ -597,6 +600,9 @@ class MailAccount {
       messageId: m.getHeaderValue('message-id')?.trim(),
       partial: preview != null,
       folder: folder,
+      sender: m.from?.firstOrNull?.email.toLowerCase() ?? '',
+      flagged: m.isFlagged,
+      bulk: m.getHeaderValue('list-unsubscribe') != null,
     );
   }
 

@@ -20,6 +20,9 @@ class Mail {
     this.messageId,
     this.partial = false,
     this.folder = MailFolder.all,
+    this.sender = '',
+    this.flagged = false,
+    this.bulk = false,
   });
 
   /// Fetched without its attachments for the list: [body] is only the text
@@ -57,7 +60,38 @@ class Mail {
 
   /// Already read when fetched, or sent by the user.
   final bool seen;
+
+  /// From address in lower case; [address] may be the reply-to.
+  final String sender;
+
+  /// Starred (\\Flagged).
+  final bool flagged;
+
+  /// Mass mail: it has a List-Unsubscribe header.
+  final bool bulk;
 }
+
+/// Declared in the order mail is read aloud; [ad] is never read.
+enum MailKind { important, normal, bulk, ad }
+
+/// Important wins, so an ad mark never hides mail from someone the user
+/// writes to.
+MailKind mailKind(Mail mail) {
+  if (mail.flagged || (mail.account?.sentTo.contains(mail.sender) ?? false)) {
+    return MailKind.important;
+  }
+  // The mark Korean law requires on advertising mail.
+  if (mail.subject.trimLeft().startsWith(RegExp(r'\(광고\)|\[광고\]'))) {
+    return MailKind.ad;
+  }
+  return mail.bulk ? MailKind.bulk : MailKind.normal;
+}
+
+/// [newestFirst] in the order to read aloud, without ads.
+List<Mail> readOrder(List<Mail> newestFirst) => [
+  for (final kind in [MailKind.important, MailKind.normal, MailKind.bulk])
+    ...newestFirst.where((m) => mailKind(m) == kind),
+];
 
 /// Marks [mail] read on its server, then tells [onRead]. Best effort: a
 /// failure just leaves it unread.
