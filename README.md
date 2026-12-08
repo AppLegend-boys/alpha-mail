@@ -7,6 +7,7 @@
 
 - **메일 연동**: 네이버, Gmail, Outlook (IMAP으로 받고 SMTP로 보냄. Gmail·Outlook은 OAuth 로그인)
 - **메일함**: 연결한 계정의 메일과 안 읽은 메일을 모아 보고, 주기적으로 새 메일을 확인
+- **중요 메일 우선**: 별표를 붙였거나 내가 메일을 보낸 적 있는 사람의 메일에 '중요'를 표시하고 먼저 읽음. 뉴스레터 같은 대량 발송 메일은 맨 뒤에 읽고, 제목이 `(광고)`·`[광고]`인 메일은 읽지 않음 (계정마다 최신 안 읽은 20건 기준)
 - **요약**: 메일 내용을 폰 안의 Gemma가 요약
 - **화면 모드**: 터치 모드와 음성 모드 (설정 > 화면 모드)
 - **음성 모드**: 마이크를 누르고 말하면 안 읽은 메일을 읽어 줌
@@ -25,12 +26,12 @@
 | 음성인식 | SenseVoice (INT8) | 약 240MB | sherpa-onnx `1.13.8` |
 | 음성인식 (정확도 높음) | Qwen3-ASR 0.6B (INT8) | 약 980MB | sherpa-onnx `1.13.8` |
 | 말소리 감지(VAD) | Silero VAD | 앱에 포함 | sherpa-onnx |
-| 낭독 | 폰에 내장된 TTS | - | `flutter_tts` |
+| 낭독 | Supertonic 3 (FP32) | 약 400MB | sherpa-onnx `1.13.8`, 재생은 `audioplayers` |
 
 - 모델은 앱에 넣지 않습니다. 처음 쓸 때 HuggingFace에서 알림을 띄운 채 내려받고, 그 뒤로는 인터넷 없이 동작합니다. 앱에 들어 있는 건 VAD(`assets/models/vad/`)뿐입니다.
 - 음성인식 모델은 '음성 설정'에서 고르고, 받고, 지웁니다. 목록과 주소는 `lib/voice/speech.dart`의 `SpeechModel`에 있습니다.
+- 낭독 모델도 '음성 설정'에서 받고 지우며, 목소리 10개(여자 5, 남자 5) 중에서 고릅니다. 받기 전에는 읽어 주지 않습니다. 주소는 `lib/voice/read_model.dart`의 `ReadModel`에 있습니다.
 - Gemma 모델 주소는 `lib/mail/summary.dart`에 있습니다.
-- Android TTS는 오프라인 목소리만 씁니다 (네트워크 목소리는 메일 내용을 구글로 보냄).
 
 ## 실행
 
