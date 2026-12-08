@@ -823,6 +823,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant),
               ),
             ),
+            if (_inbox.highlights case final line?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Text(
+                  line,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: colors.primary,
+                  ),
+                ),
+              ),
             const SizedBox(height: 20),
             if (_inbox.toReadCount > 0 && !_notNow) ...[
               VoiceCard(

@@ -905,10 +905,11 @@ class _VoiceHomeState extends State<VoiceHome> {
         : (
             '안 읽은 메일\n${widget.unread}건이 있어요',
             [
-              for (final a in inbox.accounts)
-                if (inbox.toReadIn(a) > 0)
-                  '${a.service.label} ${inbox.toReadIn(a)}건',
-            ].join(', '),
+                  for (final a in inbox.accounts)
+                    if (inbox.toReadIn(a) > 0)
+                      '${a.service.label} ${inbox.toReadIn(a)}건',
+                ].join(', ') +
+                (inbox.highlights == null ? '' : '\n${inbox.highlights}'),
           );
 
     final (pillTitle, pillHint) = pillText(

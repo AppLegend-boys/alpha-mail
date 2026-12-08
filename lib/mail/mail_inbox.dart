@@ -63,6 +63,22 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       ? toRead.length
       : accounts.fold(0, (n, a) => n + toReadIn(a));
 
+  /// Home's line about the mails fetched (each account's newest unread, not
+  /// all of them); null when none is important or advertising.
+  String? get highlights {
+    if (accounts.isEmpty) return null;
+    final kinds = mails.map(mailKind).toList();
+    final important = kinds.where((k) => k == MailKind.important).length;
+    final ads = kinds
+        .where((k) => k == MailKind.promo || k == MailKind.ad)
+        .length;
+    final parts = [
+      if (important > 0) '중요 $important건',
+      if (ads > 0) '광고 $ads건',
+    ];
+    return parts.isEmpty ? null : '최근 메일 중 ${parts.join(', ')}';
+  }
+
   String? get error => errors.isEmpty ? null : errors.values.join('\n');
 
   /// Still fetching some account, with nothing failed or loaded for it.

@@ -85,6 +85,23 @@ void main() {
     expect(inbox.toReadCount, 0);
   });
 
+  test('홈의 중요·광고 건수는 받은 메일 기준, 없는 쪽은 빼고 말함', () {
+    final inbox = MailInbox()..accounts = [account];
+    inbox.unread[account.address] = [
+      mail('i', flagged: true),
+      mail('(광고) a'),
+      mail('n'),
+    ];
+    expect(inbox.highlights, '최근 메일 중 중요 1건, 광고 1건');
+    inbox.unread[account.address] = [mail('(광고) a')];
+    inbox.notifyListeners();
+    expect(inbox.highlights, '최근 메일 중 광고 1건');
+    inbox.unread[account.address] = [mail('n')];
+    inbox.notifyListeners();
+    expect(inbox.highlights, isNull);
+    expect(MailInbox().highlights, isNull);
+  });
+
   test('계정이 없으면 예시 메일 전부', () {
     expect(MailInbox().toReadCount, mockMails.length);
   });
