@@ -118,12 +118,26 @@ void aiTests() {
   });
 
   test('AI 답에서 있는 번호만 받음', () {
-    final judged = parseJudged('{"important":[0,2,9,-1],"ads":[1]}', 3);
+    final judged = parseJudged('{"important":[0,2,9,-1],"ads":[1]}', 3)!;
     expect(judged.important, [0, 2]);
     expect(judged.ads, [1]);
-    expect(parseJudged('```json\n{"important":[1]}\n```', 3).important, [1]);
-    expect(parseJudged('모르겠어요', 3).important, isEmpty);
-    expect(parseJudged('{"important":"1","ads":2}', 3).ads, isEmpty);
+    expect(parseJudged('```json\n{"important":[1]}\n```', 3)!.important, [1]);
+    expect(parseJudged('{"important":"1","ads":[]}', 3)!.important, isEmpty);
+    // Not an answer at all, unlike one that picks nothing.
+    expect(parseJudged('모르겠어요', 3), isNull);
+    expect(parseJudged('{"important":[1', 3), isNull);
+    expect(parseJudged('{"action":"read"}', 3), isNull);
+  });
+
+  test('형식에 안 맞는 답이면 다음에 다시 물음', () async {
+    var calls = 0;
+    final inbox = MailInbox(
+      judge: (_) async => ++calls == 1 ? '모르겠어요' : '{"important":[0]}',
+    )..accounts = [account];
+    inbox.unread[account.address] = [unread(1, '회의')];
+    await inbox.judgeImportance(account);
+    await inbox.judgeImportance(account);
+    expect(account.aiImportant, {1});
   });
 
   test('AI가 본 광고는 광고 표시만 하고 맨 뒤에 읽음', () async {

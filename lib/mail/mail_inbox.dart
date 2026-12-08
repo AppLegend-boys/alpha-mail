@@ -134,11 +134,12 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     final clock = Stopwatch()..start();
     try {
       final answer = await _judge(importancePrompt(asked));
-      if (answer == null) {
+      final found = answer == null ? null : parseJudged(answer, asked.length);
+      if (found == null) {
+        // No model, or no usable answer: ask again next time.
         judged.removeAll(uids);
         return;
       }
-      final found = parseJudged(answer, asked.length);
       // Counts only: mail text stays out of the log.
       debugPrint(
         'importance: ${asked.length} mails, ${found.important.length} '

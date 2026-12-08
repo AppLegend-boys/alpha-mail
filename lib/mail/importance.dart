@@ -37,22 +37,21 @@ String importancePrompt(List<Mail> mails) {
       '지금 메일:\n$list\n답:';
 }
 
-/// The numbers in [answer] below [count]; none if it isn't the JSON asked
+/// The numbers in [answer] below [count]; null if it isn't the JSON asked
 /// for.
-({List<int> important, List<int> ads}) parseJudged(String answer, int count) {
-  Object? json;
+({List<int> important, List<int> ads})? parseJudged(String answer, int count) {
+  final Object? json;
   try {
-    json = jsonDecode(RegExp(r'\{[^{}]*\}').firstMatch(answer)?[0] ?? '{}');
+    json = jsonDecode(RegExp(r'\{[^{}]*\}').firstMatch(answer)?[0] ?? '');
   } on FormatException {
-    json = null;
+    return null;
   }
-  List<int> numbers(String key) => switch (json) {
-    final Map<String, dynamic> map when map[key] is List =>
-      (map[key] as List)
-          .whereType<int>()
-          .where((i) => i >= 0 && i < count)
-          .toList(),
-    _ => const [],
-  };
-  return (important: numbers('important'), ads: numbers('ads'));
+  if (json is! Map ||
+      !(json.containsKey('important') || json.containsKey('ads'))) {
+    return null;
+  }
+  List<int> numbers(Object? value) => value is List
+      ? value.whereType<int>().where((i) => i >= 0 && i < count).toList()
+      : const [];
+  return (important: numbers(json['important']), ads: numbers(json['ads']));
 }
