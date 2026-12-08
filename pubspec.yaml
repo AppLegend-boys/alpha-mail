@@ -43,10 +43,10 @@ dependencies:
   url_launcher: ^6.3.3
   webview_flutter: ^4.14.1
   flutter_appauth: ^12.1.0
-  flutter_tts: ^4.2.5
   flutter_gemma: ^0.13.6
   cp949_codec: ^1.0.2
   wakelock_plus: ^1.8.2
+  audioplayers: ^6.8.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -72,6 +72,7 @@ flutter:
     # Speech models are downloaded at runtime; only the tiny VAD ships in the app.
     - assets/models/vad/silero_vad.onnx
     - assets/fonts/OFL.txt
+    - assets/licenses/supertonic-LICENSE.txt
     - assets/brand/logo-horizontal.png
     - assets/brand/logo-horizontal-accent.png
   fonts:

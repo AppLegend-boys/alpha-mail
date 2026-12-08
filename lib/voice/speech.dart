@@ -11,6 +11,7 @@ import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../widgets.dart';
+import 'read_model.dart';
 
 /// Little-endian signed 16-bit PCM to normalized float samples in [-1, 1).
 Float32List pcm16ToFloat32(Uint8List bytes) {
@@ -27,7 +28,7 @@ Float32List pcm16ToFloat32(Uint8List bytes) {
 /// into app support storage, even with the screen off or the app closed.
 /// Not the cache directory: the OS empties that when space runs low, which
 /// made users download the same model again.
-enum SpeechModel {
+enum SpeechModel implements DownloadModel {
   senseVoice(
     '문장 단위',
     'SenseVoice',
@@ -63,9 +64,11 @@ enum SpeechModel {
     this.url,
     this.files,
   );
+  @override
   final String label;
   final String title;
   final String blurb;
+  @override
   final String size;
 
   /// When to pick this model, shown beside it in the picker.
@@ -73,64 +76,21 @@ enum SpeechModel {
   final String url;
 
   /// File name → byte size; the size doubles as a completeness check.
+  @override
   final Map<String, int> files;
 
-  /// One background download per file; `metaData` holds the file's key and
-  /// `group` the model's name.
-  // ponytail: iOS backs up app support to iCloud; exclude the models with
-  // NSURLIsExcludedFromBackupKey if backup size becomes a complaint.
-  List<bd.DownloadTask> get tasks => [
-    for (final file in files.keys)
-      bd.DownloadTask(
-        url: '$url/$file',
-        baseDirectory: bd.BaseDirectory.applicationSupport,
-        directory: file.contains('/')
-            ? 'models/$name/${file.substring(0, file.lastIndexOf('/'))}'
-            : 'models/$name',
-        filename: file.split('/').last,
-        group: name,
-        metaData: file,
-        updates: bd.Updates.statusAndProgress,
-        // Android stops workers after 9 minutes; pausing lets it resume.
-        allowPause: true,
-        retries: 3,
-      ),
-  ];
+  @override
+  List<bd.DownloadTask> get tasks =>
+      modelTasks(name, files.keys, (file) => '$url/$file');
 
   static SpeechModel? forGroup(String group) =>
       values.where((m) => m.name == group).firstOrNull;
 
-  /// Every file is on the phone at full size, after moving any an older
-  /// build left in the cache.
-  Future<bool> get downloaded async {
-    for (final task in tasks) {
-      if (!await fileDone(task)) return false;
-    }
-    return true;
-  }
+  Future<bool> get downloaded => modelDownloaded(this);
 
   /// Folder sherpa-onnx loads this model from.
   Future<String> get dir async =>
       File(await tasks.first.filePath()).parent.path;
-
-  static Future<bool> fileDone(bd.DownloadTask task) async {
-    final file = File(await task.filePath());
-    final size = forGroup(task.group)?.files[task.metaData];
-    if (await file.exists()) return await file.length() == size;
-    // Older builds saved models in the cache; move any that survived.
-    final old = File(
-      await task.copyWith(baseDirectory: bd.BaseDirectory.temporary).filePath(),
-    );
-    if (!await old.exists() || await old.length() != size) return false;
-    await file.parent.create(recursive: true);
-    try {
-      await old.rename(file.path);
-    } on FileSystemException {
-      await old.copy(file.path); // Different volume on some phones.
-      await old.delete();
-    }
-    return true;
-  }
 }
 
 /// Runs an offline recogniser on its own isolate so slow models (Qwen3 takes
@@ -346,7 +306,8 @@ class Recognizer extends ChangeNotifier with SafeNotifier {
                 maxNewTokens: 256,
                 // The words the voice home acts on, so "읽어 줘" isn't
                 // taken down as "이거줘".
-                hotwords: '읽어 줘,그만,다음,보내,취소,다시,답장,나중에,'
+                hotwords:
+                    '읽어 줘,그만,다음,보내,취소,다시,답장,나중에,'
                     '네이버,지메일,아웃룩,처음부터,오늘',
               ),
               tokens: '', // Qwen3 reads its vocab from tokenizer/.

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../voice/commands.dart';
+import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
@@ -174,6 +175,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   void initState() {
     super.initState();
     _speech?.addListener(_redraw);
+    ModelDownloads.current?.addListener(_redraw);
     if (widget.byVoice) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _dictate());
     }
@@ -181,6 +183,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   @override
   void dispose() {
+    ModelDownloads.current?.removeListener(_redraw);
     _release();
     _speech?.removeListener(_redraw);
     if (!_keepVoice) _reader.stop();
@@ -448,7 +451,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final colors = Theme.of(context).colorScheme;
     final reply = widget.mail != null;
     final running = _step != _Step.idle;
-    final canTalk = _speech?.loaded == true;
+    // Talking reads the draft back, which needs the read voice.
+    final installing = ModelDownloads.current?.readInstalling;
+    final canTalk = _speech?.loaded == true && installing == null;
     const text = TextStyle(fontSize: 16);
     const bare = InputDecoration.collapsed(hintText: '');
     return AppPage(
@@ -465,7 +470,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             ? _dictate
             : null,
         voiceIcon: running ? Icons.stop_rounded : Icons.mic_none_rounded,
-        voiceLabel: running ? '멈추기' : '말로 쓰기',
+        voiceLabel: running ? '멈추기' : installing ?? '말로 쓰기',
       ),
       children: [
         if (_status case (final title, final hint)) ...[

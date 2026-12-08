@@ -20,6 +20,7 @@ class AppSettings {
     this.autoDevice,
     this.autoDeviceName,
     this.autoRanOn,
+    this.readVoice = 0,
   });
 
   /// Mails per account in a mail list.
@@ -40,6 +41,9 @@ class AppSettings {
   /// The day 자동 실행 last asked, from [dayKey].
   final String? autoRanOn;
 
+  /// 읽기 목소리: the Supertonic speaker id, an index into `readVoices`.
+  final int readVoice;
+
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
       autoRun && autoDevice != null && autoRanOn != dayKey(now);
@@ -54,6 +58,7 @@ class AppSettings {
     String? autoDevice,
     String? autoDeviceName,
     String? autoRanOn,
+    int? readVoice,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -62,6 +67,7 @@ class AppSettings {
     autoDevice: autoDevice ?? this.autoDevice,
     autoDeviceName: autoDeviceName ?? this.autoDeviceName,
     autoRanOn: autoRanOn ?? this.autoRanOn,
+    readVoice: readVoice ?? this.readVoice,
   );
 
   static Future<File> get _file async =>
@@ -70,32 +76,38 @@ class AppSettings {
   /// The saved settings, or the defaults if there are none yet.
   static Future<AppSettings> load() async {
     try {
-      final json = jsonDecode(await (await _file).readAsString());
-      return AppSettings(
-        listSize: json['listSize'] as int? ?? 20,
-        checkMinutes: json['checkMinutes'] as int? ?? 0,
-        screenMode: json['screenMode'] as String? ?? 'touch',
-        autoRun: json['autoRun'] as bool? ?? false,
-        autoDevice: json['autoDevice'] as String?,
-        autoDeviceName: json['autoDeviceName'] as String?,
-        autoRanOn: json['autoRanOn'] as String?,
+      return AppSettings.fromJson(
+        jsonDecode(await (await _file).readAsString()) as Map<String, dynamic>,
       );
     } catch (_) {
       return const AppSettings();
     }
   }
 
-  Future<void> save() async => (await _file).writeAsString(
-    jsonEncode({
-      'listSize': listSize,
-      'checkMinutes': checkMinutes,
-      'screenMode': screenMode,
-      'autoRun': autoRun,
-      'autoDevice': autoDevice,
-      'autoDeviceName': autoDeviceName,
-      'autoRanOn': autoRanOn,
-    }),
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    listSize: json['listSize'] as int? ?? 20,
+    checkMinutes: json['checkMinutes'] as int? ?? 0,
+    screenMode: json['screenMode'] as String? ?? 'touch',
+    autoRun: json['autoRun'] as bool? ?? false,
+    autoDevice: json['autoDevice'] as String?,
+    autoDeviceName: json['autoDeviceName'] as String?,
+    autoRanOn: json['autoRanOn'] as String?,
+    readVoice: json['readVoice'] as int? ?? 0,
   );
+
+  Map<String, dynamic> toJson() => {
+    'listSize': listSize,
+    'checkMinutes': checkMinutes,
+    'screenMode': screenMode,
+    'autoRun': autoRun,
+    'autoDevice': autoDevice,
+    'autoDeviceName': autoDeviceName,
+    'autoRanOn': autoRanOn,
+    'readVoice': readVoice,
+  };
+
+  Future<void> save() async =>
+      (await _file).writeAsString(jsonEncode(toJson()));
 }
 
 /// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.
