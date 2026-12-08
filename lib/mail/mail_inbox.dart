@@ -2,13 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'importance.dart';
 import 'mail.dart';
 import 'mail_account.dart';
+import 'summary.dart';
 import '../widgets.dart';
 
 /// Linked mail accounts, and each one's unread mails or load error by
 /// address; mock mails until one is linked.
 class MailInbox extends ChangeNotifier with SafeNotifier {
+  MailInbox({Future<String?> Function(String prompt)? judge})
+    : _judge = judge ?? _gemma;
+
+  /// The on-device model's answer to a prompt; null without the model.
+  final Future<String?> Function(String prompt) _judge;
+
+  static Future<String?> _gemma(String prompt) async =>
+      await Summarizer.instance.installed
+      ? Summarizer.instance.complete(prompt)
+      : null;
+
   List<MailAccount> accounts = const [];
   final Map<String, List<Mail>> unread = {};
   final Map<String, int> unreadTotal = {};
@@ -99,6 +112,48 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     unreadTotal[account.address] = mails.total;
     errors.remove(account.address);
     _learnSentTo(account);
+    judgeImportance(account);
+  }
+
+  /// UIDs already put to the model, so each mail is judged once.
+  final _judged = <MailAccount, Set<int>>{};
+
+  /// Adds the unread mails the model finds important to those the rules
+  /// found. Without the model, or if it fails, the rules stand alone.
+  Future<void> judgeImportance(MailAccount account) async {
+    final judged = _judged[account] ??= {};
+    final asked = [
+      for (final m in unread[account.address] ?? const <Mail>[])
+        if (!judged.contains(m.uid) &&
+            (mailKind(m) == MailKind.normal || mailKind(m) == MailKind.bulk))
+          m,
+    ];
+    if (asked.isEmpty) return;
+    final uids = [for (final m in asked) m.uid!];
+    judged.addAll(uids);
+    final clock = Stopwatch()..start();
+    try {
+      final answer = await _judge(importancePrompt(asked));
+      if (answer == null) {
+        judged.removeAll(uids);
+        return;
+      }
+      final picked = parseImportant(answer, asked.length);
+      // Counts only: mail text stays out of the log.
+      debugPrint(
+        'importance: ${asked.length} mails, ${picked.length} picked, '
+        '${clock.elapsedMilliseconds}ms',
+      );
+      if (picked.isEmpty) return;
+      account.aiImportant = {
+        ...account.aiImportant,
+        for (final i in picked) uids[i],
+      };
+      notifyListeners();
+    } catch (e) {
+      judged.removeAll(uids);
+      debugPrint('importance of ${account.service.label} not judged: $e');
+    }
   }
 
   /// Asked or answered already, so each account's sent mail is read once.

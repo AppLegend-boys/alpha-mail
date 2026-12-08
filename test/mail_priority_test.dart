@@ -1,3 +1,4 @@
+import 'package:alpha_mail/mail/importance.dart';
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/mail/mail_inbox.dart';
@@ -25,6 +26,8 @@ Mail mail(
 );
 
 void main() {
+  group('AI 중요 판단', aiTests);
+
   test('mailKind: 중요가 광고·대량 발송보다 우선', () {
     expect(mailKind(mail('(광고) 할인', flagged: true)), MailKind.important);
     expect(
@@ -100,5 +103,75 @@ void main() {
       ),
     );
     expect(find.text('중요'), findsOneWidget);
+  });
+}
+
+void aiTests() {
+  Mail unread(int uid, String subject) =>
+      Mail('보낸이', subject, '본문', '', '', account: account, uid: uid);
+
+  setUp(() => account.aiImportant = {});
+
+  test('AI 답에서 있는 번호만 받음', () {
+    expect(parseImportant('{"important":[0,2,9,-1]}', 3), [0, 2]);
+    expect(parseImportant('```json\n{"important":[1]}\n```', 3), [1]);
+    expect(parseImportant('모르겠어요', 3), isEmpty);
+    expect(parseImportant('{"important":"1"}', 3), isEmpty);
+  });
+
+  test('AI가 고른 메일은 중요, 광고는 묻지 않고 한 번 본 메일은 다시 묻지 않음', () async {
+    final prompts = <String>[];
+    final inbox = MailInbox(
+      judge: (prompt) async {
+        prompts.add(prompt);
+        return '{"important":[1]}';
+      },
+    )..accounts = [account];
+    inbox.unread[account.address] = [
+      unread(1, '소식지'),
+      unread(2, '(광고) 할인'),
+      unread(3, '빌드 실패'),
+    ];
+    await inbox.judgeImportance(account);
+    await inbox.judgeImportance(account);
+    expect(prompts, hasLength(1));
+    expect(prompts.single, isNot(contains('할인')));
+    expect(inbox.toRead.map((m) => m.subject), ['빌드 실패', '소식지']);
+  });
+
+  test('모델이 없거나 실패하면 다음에 다시 시도', () async {
+    String? answer;
+    var calls = 0;
+    final inbox = MailInbox(
+      judge: (_) async {
+        calls++;
+        if (calls == 2) throw StateError('gpu');
+        return answer;
+      },
+    )..accounts = [account];
+    inbox.unread[account.address] = [unread(1, '회의')];
+    await inbox.judgeImportance(account);
+    await inbox.judgeImportance(account);
+    answer = '{"important":[0]}';
+    await inbox.judgeImportance(account);
+    expect(calls, 3);
+    expect(account.aiImportant, {1});
+  });
+
+  test('받은편지함의 번호는 보낸 메일·휴지통에 적용하지 않음', () {
+    account.aiImportant = {1};
+    for (final folder in [MailFolder.sent, MailFolder.trash]) {
+      final other = Mail(
+        '',
+        '',
+        '',
+        '',
+        '',
+        account: account,
+        uid: 1,
+        folder: folder,
+      );
+      expect(mailKind(other), MailKind.normal);
+    }
   });
 }

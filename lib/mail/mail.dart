@@ -77,7 +77,14 @@ enum MailKind { important, normal, bulk, ad }
 /// Important wins, so an ad mark never hides mail from someone the user
 /// writes to.
 MailKind mailKind(Mail mail) {
-  if (mail.flagged || (mail.account?.sentTo.contains(mail.sender) ?? false)) {
+  // UIDs are per mailbox, so the inbox's mean nothing in sent or trash.
+  final picked =
+      mail.folder != MailFolder.sent &&
+      mail.folder != MailFolder.trash &&
+      (mail.account?.aiImportant.contains(mail.uid) ?? false);
+  if (mail.flagged ||
+      picked ||
+      (mail.account?.sentTo.contains(mail.sender) ?? false)) {
     return MailKind.important;
   }
   // The mark Korean law requires on advertising mail.

@@ -113,6 +113,9 @@ class MailAccount {
   /// Lower-case addresses the user has recently written to; not saved.
   Set<String> sentTo = const {};
 
+  /// Inbox UIDs the on-device model judged important; not saved.
+  Set<int> aiImportant = {};
+
   /// Called after [secret] changes, to save the new one.
   static void Function()? onRenewed;
 
