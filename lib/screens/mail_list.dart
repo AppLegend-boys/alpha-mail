@@ -642,12 +642,6 @@ class BundleTile extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
-                      if (mails.any(
-                        (m) => mailKind(m) == MailKind.important,
-                      )) ...[
-                        const SizedBox(width: 6),
-                        StatusChip('중요', colors.primary),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 4),

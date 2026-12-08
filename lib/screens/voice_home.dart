@@ -368,7 +368,8 @@ class _VoiceHomeState extends State<VoiceHome> {
         case false:
           _skipBundle();
         case null:
-          ++_unclear > 1 ? _skipBundle() : _askAgain();
+          // Twice unclear is noise, not a "no": leave it unread.
+          ++_unclear > 1 ? _passBundle() : _askAgain();
       }
       return;
     }
@@ -484,7 +485,12 @@ class _VoiceHomeState extends State<VoiceHome> {
       _nothing(reading: _step == VoiceStep.reading);
       return;
     }
-    final units = bundle(mails);
+    // Asked for by name, they're read as asked, not folded.
+    final units = picked == null
+        ? bundle(mails)
+        : [
+            for (final m in mails) [m],
+          ];
     _mails = [for (final unit in units) ...unit];
     _bundles = {
       for (final unit in units)
@@ -585,10 +591,14 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!mounted || run != _run || !_s.listening) return;
     _answering = true;
     _onQuiet(const Duration(seconds: 8), VoiceStep.bundle, () {
-      // Another screen is over this one: the user isn't being quiet at us.
-      if (ModalRoute.of(context)?.isCurrent != false) _skipBundle();
+      // Behind another screen or app (a call), quiet isn't an answer.
+      if (_inFront) _skipBundle();
     });
   }
+
+  bool get _inFront =>
+      ModalRoute.of(context)?.isCurrent != false &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   Future<void> _askAgain() async {
     final run = ++_run;
@@ -613,11 +623,16 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   /// "아니요" or silence: the whole bundle is read, and on to what follows.
   void _skipBundle() {
+    markAllRead(_group, widget.inbox.markRead);
+    _passBundle();
+  }
+
+  /// On past the bundle, leaving it as it is.
+  void _passBundle() {
     _answering = false;
     _silence?.cancel();
     _reader.stop();
     _bundles.remove(_group.first);
-    markAllRead(_group, widget.inbox.markRead);
     _index += _group.length - 1;
     _next();
   }

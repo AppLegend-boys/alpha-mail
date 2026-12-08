@@ -90,6 +90,9 @@ class _BriefingScreenState extends State<BriefingScreen>
   String _question = '';
   Timer? _answerWait;
 
+  /// The mic was restarted after the question, so what it hears is a reply.
+  bool _answering = false;
+
   /// Marks the mail shown read; a bundle waits for its answer.
   void _markShown() {
     if (!_bundles.containsKey(_mails[_index])) {
@@ -203,6 +206,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// Tells [group] as one and asks whether to go through it.
   Future<void> _askBundle(List<Mail> group) async {
     _answerWait?.cancel();
+    _answering = false;
     setState(() {
       _asking = group;
       _question = '';
@@ -217,14 +221,33 @@ class _BriefingScreenState extends State<BriefingScreen>
     _awaitAnswer(group);
   }
 
+  /// Restarts the mic, dropping what it caught of the app's own voice.
+  Future<void> _restartMic(Recognizer s, {required bool echoCancel}) async {
+    if (s.listening) await s.toggleListening();
+    s.clear(dropPending: true);
+    if (!mounted || s.onSpeech != _onSpeech) return;
+    await s.toggleListening(echoCancel: echoCancel);
+  }
+
   /// Silence means no, but only while the mic can actually hear one.
-  void _awaitAnswer(List<Mail> group) {
+  Future<void> _awaitAnswer(List<Mail> group) async {
     final s = widget.speech;
-    if (s == null || s.onSpeech != _onSpeech || !s.listening) return;
+    if (s == null || s.onSpeech != _onSpeech) return;
+    await _restartMic(s, echoCancel: false);
+    if (!mounted || _asking != group || !s.listening) return;
+    _answering = true;
+    _waitQuiet(s, group);
+  }
+
+  void _waitQuiet(Recognizer s, List<Mail> group) {
     _answerWait = Timer(const Duration(seconds: 8), () {
       if (!mounted || _asking != group) return;
-      if (s.hearing || s.partial.isNotEmpty) return _awaitAnswer(group);
-      if (ModalRoute.of(context)?.isCurrent != false) _answer(false);
+      if (s.hearing || s.partial.isNotEmpty) return _waitQuiet(s, group);
+      // Behind another screen or app (a call), quiet isn't an answer.
+      if (ModalRoute.of(context)?.isCurrent != false &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _answer(false);
+      }
     });
   }
 
@@ -236,6 +259,9 @@ class _BriefingScreenState extends State<BriefingScreen>
     _reader.stop();
     _bundles.remove(group.first);
     setState(() => _asking = null);
+    // Back to hearing "다음" over the reading.
+    if (_answering) _restartMic(widget.speech!, echoCancel: true);
+    _answering = false;
     if (each) {
       _markShown();
       _read();
@@ -284,10 +310,10 @@ class _BriefingScreenState extends State<BriefingScreen>
       s.clear();
       // "그만" leaves the bundle unread.
       if (quickCommand(said) == Quick.stop) return _stopReading();
-      // While it talks the mic may hear the app, so only "다음" counts.
-      final each = _reader.speaking.value
-          ? (isSkipCommand(said) ? false : null)
-          : bundleAnswer(said);
+      // Until the mic restarts it may hear the app, so only "다음" counts.
+      final each = _answering
+          ? bundleAnswer(said)
+          : (isSkipCommand(said) ? false : null);
       if (each != null) _answer(each);
       return;
     }

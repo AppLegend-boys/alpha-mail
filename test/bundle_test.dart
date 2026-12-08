@@ -70,6 +70,16 @@ void main() {
     expect(bundle(list).every((unit) => unit.length == 1), isTrue);
   });
 
+  test('AI가 중요로 본 메일은 묶지 않고 따로 둠', () {
+    final list = [mail('g1'), mail('실패'), mail('g2'), mail('g3')];
+    account.aiImportant = {list[1].uid!};
+    addTearDown(() => account.aiImportant = {});
+    expect(subjects(bundle(list)), [
+      ['g1', 'g2', 'g3'],
+      ['실패'],
+    ]);
+  });
+
   test('보낸 곳 이름: 이름이 같으면 그 이름, 다르면 주소의 도메인', () {
     expect(
       bundleName([mail('a', from: 'GitHub'), mail('b', from: 'GitHub')]),
@@ -86,13 +96,29 @@ void main() {
   });
 
   test('"하나하나 요약해 드릴까요?"의 대답', () {
-    for (final said in ['네', '응.', '네, 해 주세요', '그래', '요약해 줘', '읽어 줘']) {
+    for (final said in [
+      '네',
+      '응.',
+      '네, 해 주세요',
+      '그래',
+      '요약해 줘',
+      '읽어 줘',
+      '아니 그냥 읽어 줘',
+    ]) {
       expect(bundleAnswer(said), isTrue, reason: said);
     }
     for (final said in ['아니', '아니요', '아뇨 됐어요', '괜찮아', '나중에', '다음']) {
       expect(bundleAnswer(said), isFalse, reason: said);
     }
-    for (final said in ['오늘 날씨', '네이버 말고', '']) {
+    // Chatter, and the app's own voice leaking back into the mic.
+    for (final said in [
+      '오늘 날씨',
+      '네이버 말고',
+      '',
+      '다음 PR에서 빌드가 실패했어요',
+      '하나하나 요약해 드릴까요',
+      '네 또는 아니요로 말씀해 주세요',
+    ]) {
       expect(bundleAnswer(said), isNull, reason: said);
     }
   });

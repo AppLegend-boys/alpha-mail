@@ -1,18 +1,19 @@
 import 'package:flutter/foundation.dart';
 
+import '../screens/mail_view.dart' show isSkipCommand;
 import 'mail.dart';
 import 'summary.dart';
 
 /// Enough from one sender to be worth hearing about as one.
 const _bundleAt = 3;
 
-/// Automated mail only: a person's mails are never folded into a summary.
+/// Automated mail only, and none that's important: a skipped bundle is
+/// marked read unheard.
 String? _key(Mail m) =>
     m.bulk &&
-        !m.flagged &&
         m.sender.isNotEmpty &&
         m.account != null &&
-        !m.account!.sentTo.contains(m.sender)
+        mailKind(m) != MailKind.important
     ? '${m.account!.address}/${m.sender}'
     : null;
 
@@ -64,12 +65,18 @@ Future<String> bundleSpeech(List<Mail> group) async {
   return '$intro 가장 최근 것은 ${group.first.subject}.';
 }
 
-final _no = RegExp(r'^\s*(아니|아뇨|됐|괜찮)|나중|다음|넘겨');
-final _yes = RegExp(r'^\s*(네|응|예|어|그래|좋아)([\s,.!?]|$)|요약|읽어|해 ?줘|해 ?주');
+// Whole replies, so neither chatter nor the app's own question answers.
+final _asked = RegExp(
+  r'^\s*((네|응|예|어|그래|아니)(요)?[\s,.!]*)?((그냥|하나씩|하나하나)\s*)*'
+  r'(요약해|읽어|해)\s*(줘|주세요|줘요)\s*[.!?]*\s*$',
+);
+final _bare = RegExp(r'^\s*(네|응|예|어|그래|좋아)(요)?\s*[.!?]*\s*$');
+final _no = RegExp(r'^\s*(아니(요|오)?|아뇨|됐어(요)?|괜찮아(요)?|나중에)([\s,.!?]|$)');
 
-/// The answer to "하나하나 요약해 드릴까요?"; null if it's neither.
-bool? bundleAnswer(String said) => _no.hasMatch(said)
-    ? false
-    : _yes.hasMatch(said)
+/// The answer to "하나하나 요약해 드릴까요?"; null if it's neither. Fixed
+/// words, not Gemma: "no" marks mail read, which can't be undone.
+bool? bundleAnswer(String said) => _asked.hasMatch(said) || _bare.hasMatch(said)
     ? true
+    : _no.hasMatch(said) || isSkipCommand(said)
+    ? false
     : null;
