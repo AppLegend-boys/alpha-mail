@@ -31,6 +31,22 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     super.notifyListeners();
   }
 
+  /// What gets read aloud: important first, without ads.
+  List<Mail> get toRead => readOrder(mails);
+
+  /// The server's unread count less the ads among those fetched.
+  // shortcut: ads older than the fetched page are still counted; search the
+  // server for them if the number looks wrong.
+  int toReadIn(MailAccount account) =>
+      (unreadTotal[account.address] ?? 0) -
+      (unread[account.address] ?? const <Mail>[])
+          .where((m) => mailKind(m) == MailKind.ad)
+          .length;
+
+  int get toReadCount => accounts.isEmpty
+      ? toRead.length
+      : accounts.fold(0, (n, a) => n + toReadIn(a));
+
   String? get error => errors.isEmpty ? null : errors.values.join('\n');
 
   /// Still fetching some account, with nothing failed or loaded for it.
@@ -79,6 +95,27 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     unread[account.address] = mails.mails;
     unreadTotal[account.address] = mails.total;
     errors.remove(account.address);
+    _learnSentTo(account);
+  }
+
+  /// Asked or answered already, so each account's sent mail is read once.
+  final _learned = <MailAccount>{};
+
+  /// Runs behind the unread list; until it lands only stars mark mail
+  /// important. A failure is not shown, and the next fetch tries again.
+  Future<void> _learnSentTo(MailAccount account) async {
+    if (!_learned.add(account)) return;
+    try {
+      final sentTo = await account.fetchSentTo();
+      // Mail between the user's own accounts isn't a contact.
+      account.sentTo = sentTo.difference({
+        for (final a in accounts) a.address.toLowerCase(),
+      });
+      notifyListeners();
+    } catch (e) {
+      _learned.remove(account);
+      debugPrint('sent mail of ${account.service.label} not read: $e');
+    }
   }
 
   /// Fetches again each account that failed. The check interval defaults to

@@ -432,6 +432,22 @@ class MailAccount {
     return _forList(client, listed.messages, folder);
   });
 
+  /// Lower-case To and Cc of the newest 200 sent mails.
+  Future<Set<String>> fetchSentTo() =>
+      _inInbox(folder: MailFolder.sent, (client, box) async {
+        if (box.messagesExists == 0) return <String>{};
+        final sent = await client.fetchRecentMessages(
+          messageCount: 200,
+          criteria: '(UID ENVELOPE)',
+        );
+        // An envelope fetch leaves m.to and m.cc empty.
+        return {
+          for (final m in sent.messages)
+            for (final to in [...?m.envelope?.to, ...?m.envelope?.cc])
+              to.email.toLowerCase(),
+        };
+      });
+
   /// [mail] whole, with the HTML and attachments a list leaves out.
   Future<Mail> fetchWhole(Mail mail) =>
       _inInbox(folder: mail.folder, (client, _) async {

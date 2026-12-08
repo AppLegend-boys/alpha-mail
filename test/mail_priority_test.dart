@@ -1,5 +1,6 @@
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
+import 'package:alpha_mail/mail/mail_inbox.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final account = MailAccount('me', 'pw')..sentTo = {'minji@a.com'};
@@ -51,5 +52,27 @@ void main() {
       'n2',
       'b1',
     ]);
+  });
+
+  test('건수는 서버 수에서 받은 광고만 뺌', () {
+    final inbox = MailInbox()
+      ..accounts = [account]
+      ..unread[account.address] = [mail('(광고) a'), mail('n1')]
+      ..unreadTotal[account.address] = 30;
+    expect(inbox.toReadIn(account), 29);
+    expect(inbox.toReadCount, 29);
+  });
+
+  test('광고뿐이면 읽을 것이 없음', () {
+    final inbox = MailInbox()
+      ..accounts = [account]
+      ..unread[account.address] = [mail('(광고) a')]
+      ..unreadTotal[account.address] = 1;
+    expect(inbox.toRead, isEmpty);
+    expect(inbox.toReadCount, 0);
+  });
+
+  test('계정이 없으면 예시 메일 전부', () {
+    expect(MailInbox().toReadCount, mockMails.length);
   });
 }
