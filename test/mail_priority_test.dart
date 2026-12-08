@@ -97,12 +97,14 @@ void main() {
             children: [
               MailTile(mail('i', flagged: true), read: false, onTap: () {}),
               MailTile(mail('n'), read: false, onTap: () {}),
+              MailTile(mail('(광고) 할인'), read: false, onTap: () {}),
             ],
           ),
         ),
       ),
     );
     expect(find.text('중요'), findsOneWidget);
+    expect(find.text('광고'), findsOneWidget);
   });
 }
 
@@ -110,13 +112,32 @@ void aiTests() {
   Mail unread(int uid, String subject) =>
       Mail('보낸이', subject, '본문', '', '', account: account, uid: uid);
 
-  setUp(() => account.aiImportant = {});
+  setUp(() {
+    account.aiImportant = {};
+    account.aiAds = {};
+  });
 
   test('AI 답에서 있는 번호만 받음', () {
-    expect(parseImportant('{"important":[0,2,9,-1]}', 3), [0, 2]);
-    expect(parseImportant('```json\n{"important":[1]}\n```', 3), [1]);
-    expect(parseImportant('모르겠어요', 3), isEmpty);
-    expect(parseImportant('{"important":"1"}', 3), isEmpty);
+    final judged = parseJudged('{"important":[0,2,9,-1],"ads":[1]}', 3);
+    expect(judged.important, [0, 2]);
+    expect(judged.ads, [1]);
+    expect(parseJudged('```json\n{"important":[1]}\n```', 3).important, [1]);
+    expect(parseJudged('모르겠어요', 3).important, isEmpty);
+    expect(parseJudged('{"important":"1","ads":2}', 3).ads, isEmpty);
+  });
+
+  test('AI가 본 광고는 광고 표시만 하고 맨 뒤에 읽음', () async {
+    final inbox = MailInbox(judge: (_) async => '{"important":[2],"ads":[0,2]}')
+      ..accounts = [account];
+    inbox.unread[account.address] = [
+      unread(1, '여름 특가'),
+      unread(2, '안부'),
+      unread(3, '빌드 실패'),
+    ];
+    await inbox.judgeImportance(account);
+    expect(mailKind(inbox.mails.first), MailKind.promo);
+    // Picked as both: important wins.
+    expect(inbox.toRead.map((m) => m.subject), ['빌드 실패', '안부', '여름 특가']);
   });
 
   test('AI가 고른 메일은 중요, 광고는 묻지 않고 한 번 본 메일은 다시 묻지 않음', () async {

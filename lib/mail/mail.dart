@@ -71,19 +71,20 @@ class Mail {
   final bool bulk;
 }
 
-/// Declared in the order mail is read aloud; [ad] is never read.
-enum MailKind { important, normal, bulk, ad }
+/// Declared in the order mail is read aloud. [promo] is advertising only by
+/// the model's judgement, so it is still read, last; [ad] carries the legal
+/// mark and is never read.
+enum MailKind { important, normal, bulk, promo, ad }
 
 /// Important wins, so an ad mark never hides mail from someone the user
 /// writes to.
 MailKind mailKind(Mail mail) {
   // UIDs are per mailbox, so the inbox's mean nothing in sent or trash.
-  final picked =
-      mail.folder != MailFolder.sent &&
-      mail.folder != MailFolder.trash &&
-      (mail.account?.aiImportant.contains(mail.uid) ?? false);
+  final inInbox =
+      mail.folder != MailFolder.sent && mail.folder != MailFolder.trash;
+  bool judged(Set<int>? uids) => inInbox && (uids?.contains(mail.uid) ?? false);
   if (mail.flagged ||
-      picked ||
+      judged(mail.account?.aiImportant) ||
       (mail.account?.sentTo.contains(mail.sender) ?? false)) {
     return MailKind.important;
   }
@@ -91,13 +92,14 @@ MailKind mailKind(Mail mail) {
   if (mail.subject.trimLeft().startsWith(RegExp(r'\(광고\)|\[광고\]'))) {
     return MailKind.ad;
   }
+  if (judged(mail.account?.aiAds)) return MailKind.promo;
   return mail.bulk ? MailKind.bulk : MailKind.normal;
 }
 
 /// [newestFirst] in the order to read aloud, without ads.
 List<Mail> readOrder(List<Mail> newestFirst) => [
-  for (final kind in [MailKind.important, MailKind.normal, MailKind.bulk])
-    ...newestFirst.where((m) => mailKind(m) == kind),
+  for (final kind in MailKind.values)
+    if (kind != MailKind.ad) ...newestFirst.where((m) => mailKind(m) == kind),
 ];
 
 /// Marks [mail] read on its server, then tells [onRead]. Best effort: a

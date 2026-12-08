@@ -321,7 +321,7 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
                   mail,
                   read: _isRead(mail),
                   showSource: _only == null && accounts.length > 1,
-                  showImportant:
+                  showMarks:
                       widget.folder != MailFolder.sent &&
                       widget.folder != MailFolder.starred,
                   onTap: () => Navigator.push(
@@ -386,7 +386,7 @@ class MailTile extends StatelessWidget {
     required this.read,
     required this.onTap,
     this.showSource = false,
-    this.showImportant = true,
+    this.showMarks = true,
   });
 
   final Mail mail;
@@ -397,7 +397,7 @@ class MailTile extends StatelessWidget {
   final bool showSource;
 
   /// Off where every mail would carry the mark, or it means nothing.
-  final bool showImportant;
+  final bool showMarks;
 
   static String _when(DateTime? date) {
     if (date == null) return '';
@@ -471,11 +471,18 @@ class MailTile extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (showImportant &&
-                                mailKind(mail) == MailKind.important) ...[
-                              const SizedBox(width: 6),
-                              StatusChip('중요', colors.primary),
-                            ],
+                            if (showMarks)
+                              ...switch (mailKind(mail)) {
+                                MailKind.important => [
+                                  const SizedBox(width: 6),
+                                  StatusChip('중요', colors.primary),
+                                ],
+                                MailKind.promo || MailKind.ad => [
+                                  const SizedBox(width: 6),
+                                  StatusChip('광고', colors.onSurfaceVariant),
+                                ],
+                                _ => const <Widget>[],
+                              },
                           ],
                         ),
                       ),

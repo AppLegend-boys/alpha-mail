@@ -138,17 +138,19 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
         judged.removeAll(uids);
         return;
       }
-      final picked = parseImportant(answer, asked.length);
+      final found = parseJudged(answer, asked.length);
       // Counts only: mail text stays out of the log.
       debugPrint(
-        'importance: ${asked.length} mails, ${picked.length} picked, '
+        'importance: ${asked.length} mails, ${found.important.length} '
+        'important, ${found.ads.length} ads, '
         '${clock.elapsedMilliseconds}ms',
       );
-      if (picked.isEmpty) return;
+      if (found.important.isEmpty && found.ads.isEmpty) return;
       account.aiImportant = {
         ...account.aiImportant,
-        for (final i in picked) uids[i],
+        for (final i in found.important) uids[i],
       };
+      account.aiAds = {...account.aiAds, for (final i in found.ads) uids[i]};
       notifyListeners();
     } catch (e) {
       judged.removeAll(uids);

@@ -116,6 +116,9 @@ class MailAccount {
   /// Inbox UIDs the on-device model judged important; not saved.
   Set<int> aiImportant = {};
 
+  /// Inbox UIDs the model judged advertising; not saved.
+  Set<int> aiAds = {};
+
   /// Called after [secret] changes, to save the new one.
   static void Function()? onRenewed;
 
