@@ -321,6 +321,9 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
                   mail,
                   read: _isRead(mail),
                   showSource: _only == null && accounts.length > 1,
+                  showImportant:
+                      widget.folder != MailFolder.sent &&
+                      widget.folder != MailFolder.starred,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -383,6 +386,7 @@ class MailTile extends StatelessWidget {
     required this.read,
     required this.onTap,
     this.showSource = false,
+    this.showImportant = true,
   });
 
   final Mail mail;
@@ -391,6 +395,9 @@ class MailTile extends StatelessWidget {
 
   /// Prefix the time with the mail service, for lists mixing accounts.
   final bool showSource;
+
+  /// Off where every mail would carry the mark, or it means nothing.
+  final bool showImportant;
 
   static String _when(DateTime? date) {
     if (date == null) return '';
@@ -449,16 +456,27 @@ class MailTile extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          mail.from,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: read
-                                ? FontWeight.w500
-                                : FontWeight.w700,
-                            color: read ? colors.onSurfaceVariant : null,
-                          ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                mail.from,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: read
+                                      ? FontWeight.w500
+                                      : FontWeight.w700,
+                                  color: read ? colors.onSurfaceVariant : null,
+                                ),
+                              ),
+                            ),
+                            if (showImportant &&
+                                mailKind(mail) == MailKind.important) ...[
+                              const SizedBox(width: 6),
+                              StatusChip('중요', colors.primary),
+                            ],
+                          ],
                         ),
                       ),
                       // The badge stands for the service's name; example mails

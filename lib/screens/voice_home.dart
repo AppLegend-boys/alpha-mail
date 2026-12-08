@@ -234,7 +234,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// The big mic: asks whether to read the unread mail, then listens.
   Future<void> _ask() async {
     final run = ++_run;
-    if (widget.inbox.mails.isEmpty) {
+    if (widget.inbox.toRead.isEmpty) {
       if (widget.inbox.error case final error?) {
         setState(() {
           _step = VoiceStep.failed;
@@ -246,7 +246,7 @@ class _VoiceHomeState extends State<VoiceHome> {
         _reader.speak(
           widget.inbox.loading
               ? '메일을 불러오는 중이에요. 잠시 뒤에 다시 불러 주세요.'
-              : '안 읽은 메일이 없어요.',
+              : '읽을 새 메일이 없어요.',
         );
       }
       return;
@@ -376,7 +376,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!mounted) return;
     VoiceIntent? intent;
     // Unread first, then the ones read in this talk, for "처음부터".
-    final unread = widget.inbox.mails.take(_listMax).toList();
+    final unread = widget.inbox.toRead.take(_listMax).toList();
     final listed = [
       ...unread,
       ..._all.where((m) => !unread.contains(m)),
@@ -443,8 +443,8 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   /// Reads the unread mail, or the ones Gemma [picked].
   void _startReading([List<Mail>? picked]) {
-    if (_all.isEmpty) _all = List.of(widget.inbox.mails);
-    final mails = picked ?? List.of(widget.inbox.mails);
+    if (_all.isEmpty) _all = widget.inbox.toRead;
+    final mails = picked ?? widget.inbox.toRead;
     if (mails.isEmpty) {
       _nothing(reading: _step == VoiceStep.reading);
       return;
@@ -776,13 +776,13 @@ class _VoiceHomeState extends State<VoiceHome> {
         : inbox.mails.isEmpty && inbox.loading
         ? ('메일을\n불러오는 중이에요', '잠시만 기다려 주세요')
         : widget.unread == 0
-        ? ('새 메일이\n없어요', '안 읽은 메일을 모두 확인했어요')
+        ? ('새 메일이\n없어요', '읽을 메일을 모두 확인했어요')
         : (
             '안 읽은 메일\n${widget.unread}건이 있어요',
             [
               for (final a in inbox.accounts)
-                if ((inbox.unreadTotal[a.address] ?? 0) > 0)
-                  '${a.service.label} ${inbox.unreadTotal[a.address]}건',
+                if (inbox.toReadIn(a) > 0)
+                  '${a.service.label} ${inbox.toReadIn(a)}건',
             ].join(', '),
           );
 

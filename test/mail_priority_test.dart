@@ -1,6 +1,8 @@
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/mail/mail_inbox.dart';
+import 'package:alpha_mail/screens/mail_list.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final account = MailAccount('me', 'pw')..sentTo = {'minji@a.com'};
@@ -74,5 +76,21 @@ void main() {
 
   test('계정이 없으면 예시 메일 전부', () {
     expect(MailInbox().toReadCount, mockMails.length);
+  });
+
+  testWidgets('목록은 중요 메일에만 표시', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Column(
+            children: [
+              MailTile(mail('i', flagged: true), read: false, onTap: () {}),
+              MailTile(mail('n'), read: false, onTap: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('중요'), findsOneWidget);
   });
 }
