@@ -74,6 +74,14 @@ void main() {
     expect(inbox.toReadCount, 0);
   });
 
+  test('받은 것이 전부 광고면 서버 수가 더 많아도 0건', () {
+    final inbox = MailInbox()
+      ..accounts = [account]
+      ..unread[account.address] = [mail('(광고) a')]
+      ..unreadTotal[account.address] = 30;
+    expect(inbox.toReadCount, 0);
+  });
+
   test('계정이 없으면 예시 메일 전부', () {
     expect(MailInbox().toReadCount, mockMails.length);
   });

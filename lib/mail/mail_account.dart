@@ -440,7 +440,6 @@ class MailAccount {
           messageCount: 200,
           criteria: '(UID ENVELOPE)',
         );
-        // An envelope fetch leaves m.to and m.cc empty.
         return {
           for (final m in sent.messages)
             for (final to in [...?m.envelope?.to, ...?m.envelope?.cc])

@@ -34,14 +34,17 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   /// What gets read aloud: important first, without ads.
   List<Mail> get toRead => readOrder(mails);
 
-  /// The server's unread count less the ads among those fetched.
-  // shortcut: ads older than the fetched page are still counted; search the
-  // server for them if the number looks wrong.
-  int toReadIn(MailAccount account) =>
-      (unreadTotal[account.address] ?? 0) -
-      (unread[account.address] ?? const <Mail>[])
-          .where((m) => mailKind(m) == MailKind.ad)
-          .length;
+  /// The server's unread count less the ads among those fetched. Zero when
+  /// all of those are ads, so no count is offered with nothing to read.
+  // shortcut: mail older than the fetched page is neither classified nor
+  // read; search the server for it if the number looks wrong.
+  int toReadIn(MailAccount account) {
+    final fetched = unread[account.address] ?? const <Mail>[];
+    final ads = fetched.where((m) => mailKind(m) == MailKind.ad).length;
+    return ads == fetched.length
+        ? 0
+        : (unreadTotal[account.address] ?? 0) - ads;
+  }
 
   int get toReadCount => accounts.isEmpty
       ? toRead.length
