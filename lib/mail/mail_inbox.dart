@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'importance.dart';
 import 'mail.dart';
@@ -11,8 +14,14 @@ import '../widgets.dart';
 /// Linked mail accounts, and each one's unread mails or load error by
 /// address; mock mails until one is linked.
 class MailInbox extends ChangeNotifier with SafeNotifier {
-  MailInbox({Future<String?> Function(String prompt)? judge})
-    : _judge = judge ?? _gemma;
+  MailInbox({
+    Future<String?> Function(String prompt)? judge,
+    Future<Directory> Function()? directory,
+  }) : _judge = judge ?? _gemma,
+       _directory = directory ?? getApplicationSupportDirectory;
+
+  /// Where the model's verdicts are kept between launches.
+  final Future<Directory> Function() _directory;
 
   /// The on-device model's answer to a prompt; null without the model.
   final Future<String?> Function(String prompt) _judge;
@@ -97,6 +106,7 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     accounts = await MailAccount.loadAll();
     // Keep Microsoft's rotated refresh tokens, or Outlook logs out in 90 days.
     MailAccount.onRenewed = () => MailAccount.saveAll(accounts);
+    await restoreVerdicts();
     notifyListeners();
     await refresh();
   }
@@ -131,8 +141,68 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     judgeImportance(account);
   }
 
-  /// UIDs already put to the model, so each mail is judged once.
-  final _judged = <MailAccount, Set<int>>{};
+  /// The model's verdict by address and inbox UID, so each mail is judged
+  /// once. Saved: numbers and verdicts only, never mail text.
+  // shortcut: UIDVALIDITY isn't checked; key by it too if a server ever
+  // renumbers its inbox and marks land on the wrong mails.
+  final _verdicts = <String, Map<int, MailKind>>{};
+
+  /// Newest UIDs saved per account, so the file stays small.
+  static const _kept = 500;
+
+  Future<File> get _file async =>
+      File('${(await _directory()).path}/verdicts.json');
+
+  /// Brings back the last launch's verdicts. A missing or broken file, or one
+  /// made under an older prompt, just means the mails are judged again.
+  Future<void> restoreVerdicts() async {
+    try {
+      final saved = jsonDecode(await (await _file).readAsString());
+      if (saved['version'] != importanceVersion) return;
+      for (final MapEntry(:key, :value) in (saved['accounts'] as Map).entries) {
+        _verdicts[key as String] = {
+          for (final v in (value as Map).entries)
+            int.parse(v.key as String): MailKind.values.byName(
+              v.value as String,
+            ),
+        };
+      }
+    } catch (_) {}
+    accounts.forEach(_applyVerdicts);
+  }
+
+  void _applyVerdicts(MailAccount account) {
+    Set<int> of(MailKind kind) => {
+      for (final v in (_verdicts[account.address] ?? const {}).entries)
+        if (v.value == kind) v.key,
+    };
+    account.aiImportant = of(MailKind.important);
+    account.aiAds = of(MailKind.promo);
+  }
+
+  /// One write at a time, so two never land in the file together.
+  Future<void> _saving = Future.value();
+
+  Future<void> _saveVerdicts() => _saving = _saving.then((_) async {
+    try {
+      await (await _file).writeAsString(
+        jsonEncode({
+          'version': importanceVersion,
+          'accounts': {
+            for (final MapEntry(:key, :value) in _verdicts.entries)
+              key: {
+                for (final uid in (value.keys.toList()..sort()).reversed.take(
+                  _kept,
+                ))
+                  '$uid': value[uid]!.name,
+              },
+          },
+        }),
+      );
+    } catch (e) {
+      debugPrint('verdicts not saved: $e');
+    }
+  });
 
   /// The judging in line, so the model has one request of ours at a time: a
   /// voice command or a summary then waits for one mail at most.
@@ -144,10 +214,10 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       _judging = _judging.then((_) => _judgeUnread(account));
 
   Future<void> _judgeUnread(MailAccount account) async {
-    final judged = _judged[account] ??= {};
+    final judged = _verdicts[account.address] ??= {};
     final asked = [
       for (final m in unread[account.address] ?? const <Mail>[])
-        if (!judged.contains(m.uid) &&
+        if (!judged.containsKey(m.uid) &&
             (mailKind(m) == MailKind.normal || mailKind(m) == MailKind.bulk))
           m,
     ];
@@ -165,12 +235,14 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
           unusable++;
           continue;
         }
-        judged.add(mail.uid!);
+        // Removed while the model was answering: don't save it again.
+        if (!accounts.contains(account)) return;
+        judged[mail.uid!] = verdict;
+        _applyVerdicts(account);
+        await _saveVerdicts();
         if (verdict == MailKind.important) {
-          account.aiImportant = {...account.aiImportant, mail.uid!};
           important++;
         } else if (verdict == MailKind.promo) {
-          account.aiAds = {...account.aiAds, mail.uid!};
           ads++;
         } else {
           continue;
@@ -254,6 +326,8 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     ];
     await MailAccount.saveAll(next);
     accounts = next;
+    // A new sign-in of a linked address starts from what is already known.
+    _applyVerdicts(account);
     _setUnread(account, mails);
     notifyListeners();
   }
@@ -268,7 +342,9 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     unread.remove(account.address);
     unreadTotal.remove(account.address);
     errors.remove(account.address);
+    _verdicts.remove(account.address);
     notifyListeners();
+    await _saveVerdicts();
   }
 
   @override

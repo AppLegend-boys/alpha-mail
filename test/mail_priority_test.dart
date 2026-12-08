@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:alpha_mail/mail/importance.dart';
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/mail/mail_inbox.dart';
 import 'package:alpha_mail/screens/mail_list.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final account = MailAccount('me', 'pw')..sentTo = {'minji@a.com'};
@@ -210,6 +213,64 @@ void aiTests() {
     }
     expect(calls, 4);
     expect(account.aiImportant, {1});
+  });
+
+  test('판단은 저장되어 다시 켜도 묻지 않고, 계정을 지우면 같이 지움', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    FlutterSecureStorage.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final asked = <String>[];
+
+    /// A fresh start of the app: new objects, the same folder.
+    Future<(MailInbox, MailAccount)> launch() async {
+      final me = MailAccount('me', 'pw');
+      final inbox = MailInbox(
+        directory: () async => dir,
+        judge: (prompt) async {
+          asked.add(prompt);
+          return prompt.contains('제목: 특가') ? '광고' : '중요';
+        },
+      )..accounts = [me];
+      await inbox.restoreVerdicts();
+      inbox.unread[me.address] = [
+        Mail('', '마감', '비밀 본문', '', '', account: me, uid: 1),
+        Mail('', '특가', '', '', '', account: me, uid: 2),
+      ];
+      return (inbox, me);
+    }
+
+    final (first, _) = await launch();
+    await first.judgeImportance(first.accounts.single);
+    expect(asked, hasLength(2));
+    final saved = File('${dir.path}/verdicts.json').readAsStringSync();
+    expect(saved, isNot(anyOf(contains('마감'), contains('비밀 본문'))));
+
+    final (second, me) = await launch();
+    expect(me.aiImportant, {1});
+    expect(me.aiAds, {2});
+    await second.judgeImportance(me);
+    expect(asked, hasLength(2));
+
+    await second.remove(me);
+    final (_, again) = await launch();
+    expect(again.aiImportant, isEmpty);
+  });
+
+  test('저장 파일이 깨졌거나 판단 기준이 바뀌기 전 것이면 버림', () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    for (final content in [
+      '{깨진',
+      '{"version": 0, "accounts": {"me@naver.com": {"1": "important"}}}',
+    ]) {
+      File('${dir.path}/verdicts.json').writeAsStringSync(content);
+      final me = MailAccount('me', 'pw');
+      await (MailInbox(
+        directory: () async => dir,
+      )..accounts = [me]).restoreVerdicts();
+      expect(me.aiImportant, isEmpty);
+    }
   });
 
   test('받은편지함의 번호는 보낸 메일·휴지통에 적용하지 않음', () {

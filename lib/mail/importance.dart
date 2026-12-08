@@ -1,5 +1,8 @@
 import 'mail.dart';
 
+/// Raise this when the prompt changes, so saved verdicts are asked again.
+const importanceVersion = 1;
+
 /// Asks Gemma what [mail] is, in one word. One mail at a time: shown a list,
 /// the small model picked either nothing or nearly every number.
 String importancePrompt(Mail mail) {
