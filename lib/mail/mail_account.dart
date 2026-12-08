@@ -405,6 +405,12 @@ class MailAccount {
     (client, _) => client.uidMarkSeen(MessageSequence.fromId(uid, isUid: true)),
   );
 
+  /// [markSeen] for several, over one connection.
+  Future<void> markSeenAll(List<int> uids) => _inInbox(
+    (client, _) =>
+        client.uidMarkSeen(MessageSequence.fromIds(uids, isUid: true)),
+  );
+
   /// Starred inbox mails (\\Flagged: Gmail's star, Naver's 중요 메일), like
   /// [fetchUnread].
   // shortcut: inbox only; Gmail stars in other labels are missed, search

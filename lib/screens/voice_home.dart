@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../mail/bundle.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
@@ -21,6 +22,8 @@ enum VoiceStep {
   asking,
   listening,
   reading,
+  // A sender's mails told as one: "하나하나 요약해 드릴까요?".
+  bundle,
   waiting,
   done,
   failed,
@@ -51,6 +54,7 @@ enum VoiceStep {
           '${index + 1}번째 메일 읽는 중',
           mail == null ? '“다음” 하면 넘겨요' : '${mail.from}, ${mail.subject}',
         ),
+        VoiceStep.bundle => ('하나씩 들을까요?', '“네” 또는 “아니요”'),
         VoiceStep.dictating => ('듣고 있어요', '말을 마치면 잠깐 기다려 주세요'),
         VoiceStep.drafting => ('답장 쓰는 중', '잠시만요'),
         VoiceStep.confirming => ('보낼까요?', '“보내”, “다시”, “취소”'),
@@ -130,6 +134,15 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// which takes them off the inbox's list.
   List<Mail> _mails = const [];
   int _index = 0;
+
+  /// Bundles in [_mails] not yet answered about, by their first mail.
+  Map<Mail, List<Mail>> _bundles = {};
+
+  /// The bundle asked about, whether its answer is being listened for, and
+  /// how many answers made no sense.
+  List<Mail> _group = const [];
+  bool _answering = false;
+  int _unclear = 0;
 
   /// Every unread mail when this conversation first started reading, for
   /// "처음부터" after some were read and left the inbox's list.
@@ -337,6 +350,28 @@ class _VoiceHomeState extends State<VoiceHome> {
       }
       return;
     }
+    if (_step == VoiceStep.bundle) {
+      if (_paused) return;
+      _s.clear();
+      final quick = quickCommand(said);
+      // "그만" leaves the bundle unread.
+      if (quick == Quick.stop) return _quit();
+      // While it talks the mic may hear the app, so only "다음" counts.
+      if (!_answering) {
+        if (quick == Quick.next) _skipBundle();
+        return;
+      }
+      setState(() => _say(said, mine: true));
+      switch (bundleAnswer(said)) {
+        case true:
+          _openBundle();
+        case false:
+          _skipBundle();
+        case null:
+          ++_unclear > 1 ? _skipBundle() : _askAgain();
+      }
+      return;
+    }
     if (_step == VoiceStep.reading) {
       // shortcut: each sentence is judged alone and then dropped; good enough
       // for one-word commands, not for longer ones.
@@ -449,7 +484,12 @@ class _VoiceHomeState extends State<VoiceHome> {
       _nothing(reading: _step == VoiceStep.reading);
       return;
     }
-    _mails = mails;
+    final units = bundle(mails);
+    _mails = [for (final unit in units) ...unit];
+    _bundles = {
+      for (final unit in units)
+        if (unit.length > 1) unit.first: unit,
+    };
     _index = 0;
     _misses = 0;
     _readMail();
@@ -470,6 +510,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// Reads who and what, then the summary once it's written (the whole
   /// body when the summary model isn't downloaded or fails).
   Future<void> _readMail({bool next = false}) async {
+    if (_bundles[_mails[_index]] case final group?) return _askBundle(group);
     final run = ++_run;
     var mail = _mails[_index];
     setState(() {
@@ -512,6 +553,75 @@ class _VoiceHomeState extends State<VoiceHome> {
     _next();
   }
 
+  /// Tells [group] as one and asks whether to go through it.
+  Future<void> _askBundle(List<Mail> group) async {
+    final run = ++_run;
+    _group = group;
+    _answering = false;
+    _unclear = 0;
+    setState(() {
+      _paused = false;
+      _step = VoiceStep.bundle;
+    });
+    await _stopMic();
+    _hearCommands(run);
+    final text = '${await bundleSpeech(group)} 하나하나 요약해 드릴까요?';
+    if (!mounted || run != _run) return;
+    setState(() => _say(text));
+    final problem = await _reader.speak(text);
+    if (!mounted || run != _run || problem == Reader.cut) return;
+    // None of it was heard, so silence must not mark anything read.
+    if (problem != null) {
+      showProblem(context, problem);
+      return _pause();
+    }
+    await _hearAnswer(run);
+  }
+
+  Future<void> _hearAnswer(int run) async {
+    await _stopMic();
+    await _s.toggleListening();
+    // No mic: silence would mean nothing, so the buttons wait.
+    if (!mounted || run != _run || !_s.listening) return;
+    _answering = true;
+    _onQuiet(const Duration(seconds: 8), VoiceStep.bundle, () {
+      // Another screen is over this one: the user isn't being quiet at us.
+      if (ModalRoute.of(context)?.isCurrent != false) _skipBundle();
+    });
+  }
+
+  Future<void> _askAgain() async {
+    final run = ++_run;
+    _answering = false;
+    _silence?.cancel();
+    const text = '네 또는 아니요로 말씀해 주세요.';
+    setState(() => _say(text));
+    await _stopMic();
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    await _hearAnswer(run);
+  }
+
+  /// "네": each of the bundle in turn, marked read as it's read.
+  void _openBundle() {
+    _answering = false;
+    _silence?.cancel();
+    _reader.stop();
+    _bundles.remove(_group.first);
+    _readMail();
+  }
+
+  /// "아니요" or silence: the whole bundle is read, and on to what follows.
+  void _skipBundle() {
+    _answering = false;
+    _silence?.cancel();
+    _reader.stop();
+    _bundles.remove(_group.first);
+    markAllRead(_group, widget.inbox.markRead);
+    _index += _group.length - 1;
+    _next();
+  }
+
   /// While reading, listens for "다음" and "그만", with the phone's own
   /// voice filtered out. Only with mic permission already given.
   Future<void> _hearCommands(int run) async {
@@ -548,7 +658,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   }
 
   void _resume() => switch (_step) {
-    VoiceStep.reading => _readMail(),
+    VoiceStep.reading || VoiceStep.bundle => _readMail(),
     VoiceStep.dictating => _startReply(),
     VoiceStep.confirming => _readDraft(),
     _ => _ask(),
@@ -842,6 +952,11 @@ class _VoiceHomeState extends State<VoiceHome> {
           _reader.stop();
           _next();
         }),
+        chip('그만', _quit),
+      ],
+      VoiceStep.bundle when !_paused => [
+        chip('네', _openBundle),
+        chip('아니요', _skipBundle),
         chip('그만', _quit),
       ],
       VoiceStep.waiting => [chip('읽어 줘', _startReading), chip('나중에', _quit)],
@@ -1161,7 +1276,7 @@ class _VoiceHomeState extends State<VoiceHome> {
                       const SizedBox(height: 14),
                       _Progress(
                         done: switch (_step) {
-                          VoiceStep.reading => _index + 1,
+                          VoiceStep.reading || VoiceStep.bundle => _index + 1,
                           VoiceStep.done => _mails.length,
                           _ => 0,
                         },

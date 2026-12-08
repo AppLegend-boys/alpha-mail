@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../mail/bundle.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../mail/summary.dart';
@@ -68,6 +70,33 @@ class _BriefingScreenState extends State<BriefingScreen>
     with SingleTickerProviderStateMixin {
   late int _index = widget.index;
 
+  /// Reading hands-free tells a sender's mails as one, so they sit together.
+  late final List<List<Mail>> _units = widget.autoRead
+      ? bundle(widget.mails)
+      : [
+          for (final m in widget.mails) [m],
+        ];
+  late final List<Mail> _mails = [for (final unit in _units) ...unit];
+
+  /// Bundles not yet answered about, by their first mail.
+  late final Map<Mail, List<Mail>> _bundles = {
+    for (final unit in _units)
+      if (unit.length > 1) unit.first: unit,
+  };
+
+  /// The bundle being asked about, what was said of it, and the wait for
+  /// an answer.
+  List<Mail>? _asking;
+  String _question = '';
+  Timer? _answerWait;
+
+  /// Marks the mail shown read; a bundle waits for its answer.
+  void _markShown() {
+    if (!_bundles.containsKey(_mails[_index])) {
+      markRead(_mails[_index], widget.onRead);
+    }
+  }
+
   /// Goes on to the next mail when one finishes; off once the user stops.
   late bool _auto = widget.autoRead;
   late final _wave = AnimationController(
@@ -83,7 +112,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// Mail [i], fetched whole first if the list only had its text. A failed
   /// fetch keeps the text, so it can still be read aloud.
   Future<Mail> _load(int i) {
-    final mail = widget.mails[i];
+    final mail = _mails[i];
     if (!mail.partial) return Future.value(mail);
     return _fetching[i] ??= mail.account!
         .fetchWhole(mail)
@@ -109,7 +138,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     super.initState();
     _reader.speaking.addListener(_syncWave);
     ModelDownloads.current?.addListener(_rebuild);
-    markRead(widget.mails[_index], widget.onRead);
+    _markShown();
     _load(_index);
     if (widget.autoRead) {
       _read();
@@ -121,6 +150,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   void dispose() {
     _reader.speaking.removeListener(_syncWave);
     ModelDownloads.current?.removeListener(_rebuild);
+    _answerWait?.cancel();
     _unhear();
     _reader.stop();
     _wave.dispose();
@@ -138,6 +168,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// Reads who and what, then the AI summary once it's written (the whole
   /// body if [whole], or the summary model isn't downloaded or fails).
   Future<void> _read({bool next = false, bool whole = false}) async {
+    if (_bundles[_mails[_index]] case final group?) return _askBundle(group);
     final i = _index;
     final mail = await _load(i);
     if (!mounted || _index != i) return;
@@ -165,6 +196,52 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (problem != null) {
       showProblem(context, problem);
     } else if (_auto && _index == i) {
+      _readNext();
+    }
+  }
+
+  /// Tells [group] as one and asks whether to go through it.
+  Future<void> _askBundle(List<Mail> group) async {
+    _answerWait?.cancel();
+    setState(() {
+      _asking = group;
+      _question = '';
+    });
+    final text = '${await bundleSpeech(group)} 하나하나 요약해 드릴까요?';
+    if (!mounted || _asking != group) return;
+    setState(() => _question = text);
+    final problem = await _reader.speak(text);
+    if (!mounted || _asking != group || problem == Reader.cut) return;
+    // None of it was heard, so only the buttons answer.
+    if (problem != null) return showProblem(context, problem);
+    _awaitAnswer(group);
+  }
+
+  /// Silence means no, but only while the mic can actually hear one.
+  void _awaitAnswer(List<Mail> group) {
+    final s = widget.speech;
+    if (s == null || s.onSpeech != _onSpeech || !s.listening) return;
+    _answerWait = Timer(const Duration(seconds: 8), () {
+      if (!mounted || _asking != group) return;
+      if (s.hearing || s.partial.isNotEmpty) return _awaitAnswer(group);
+      if (ModalRoute.of(context)?.isCurrent != false) _answer(false);
+    });
+  }
+
+  /// [each] goes through the bundle; otherwise it's all marked read.
+  void _answer(bool each) {
+    final group = _asking;
+    if (group == null) return;
+    _answerWait?.cancel();
+    _reader.stop();
+    _bundles.remove(group.first);
+    setState(() => _asking = null);
+    if (each) {
+      _markShown();
+      _read();
+    } else {
+      markAllRead(group, widget.onRead);
+      setState(() => _index += group.length - 1);
       _readNext();
     }
   }
@@ -202,6 +279,18 @@ class _BriefingScreenState extends State<BriefingScreen>
   void _onSpeech() {
     final s = widget.speech!;
     if (s.heard.isEmpty) return;
+    if (_asking != null) {
+      final said = s.heard.trim();
+      s.clear();
+      // "그만" leaves the bundle unread.
+      if (quickCommand(said) == Quick.stop) return _stopReading();
+      // While it talks the mic may hear the app, so only "다음" counts.
+      final each = _reader.speaking.value
+          ? (isSkipCommand(said) ? false : null)
+          : bundleAnswer(said);
+      if (each != null) _answer(each);
+      return;
+    }
     final skip = _auto && isSkipCommand(s.heard);
     // shortcut: each sentence is judged alone and then dropped; good enough
     // for one-word commands, not for longer ones.
@@ -214,14 +303,14 @@ class _BriefingScreenState extends State<BriefingScreen>
 
   /// Hands-free reading: on to the next mail, or says it's done.
   void _readNext() {
-    if (_index == widget.mails.length - 1) {
+    if (_index == _mails.length - 1) {
       setState(() => _auto = false);
       _unhear();
       _reader.speak('안 읽은 메일을 다 읽었어요.');
       return;
     }
     setState(() => _index++);
-    markRead(widget.mails[_index], widget.onRead);
+    _markShown();
     _read(next: true);
   }
 
@@ -235,6 +324,8 @@ class _BriefingScreenState extends State<BriefingScreen>
   }
 
   void _stopReading() {
+    _answerWait?.cancel();
+    _asking = null;
     _unhear();
     setState(() => _auto = false);
     _reader.stop();
@@ -243,12 +334,47 @@ class _BriefingScreenState extends State<BriefingScreen>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final mail = _loaded[_index] ?? widget.mails[_index];
+    final mail = _loaded[_index] ?? _mails[_index];
     // No voice to read with until it lands.
     final installing = ModelDownloads.current?.readInstalling;
     return AppPage(
       trail: [...widget.from, '메일 내용'],
       children: [
+        if (_asking case final group?) ...[
+          VoiceCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _question.isEmpty
+                      ? '${bundleName(group)} ${group.length}건을 정리하고 있어요'
+                      : _question,
+                  style: const TextStyle(fontSize: 18, height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => _answer(true),
+                        child: const Text('네'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonal(
+                        onPressed: () => _answer(false),
+                        child: const Text('아니요'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
@@ -256,7 +382,7 @@ class _BriefingScreenState extends State<BriefingScreen>
             borderRadius: BorderRadius.circular(10),
           ),
           child: Text(
-            '${mail.source}, ${_index + 1} / ${widget.mails.length}',
+            '${mail.source}, ${_index + 1} / ${_mails.length}',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,

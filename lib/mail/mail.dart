@@ -117,6 +117,28 @@ void markRead(Mail mail, void Function(Mail)? onRead) {
   }
 }
 
+/// [markRead] for mails of one account, as a bundle is.
+void markAllRead(List<Mail> mails, void Function(Mail)? onRead) {
+  final unread = [
+    for (final m in mails)
+      if (!m.seen && m.uid != null) m,
+  ];
+  final account = unread.firstOrNull?.account;
+  if (account == null) return;
+  account
+      .markSeenAll([for (final m in unread) m.uid!])
+      .then(
+        (_) {
+          for (final m in unread) {
+            onRead?.call(m);
+          }
+        },
+        onError: (Object e) {
+          debugPrint('mark read failed: $e');
+        },
+      );
+}
+
 const mockMails = [
   Mail(
     '프로젝트 운영팀',
