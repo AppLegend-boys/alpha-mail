@@ -185,6 +185,8 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (mounted) setState(() {});
   }
 
+  /// No setState: [dispose] runs this, and one there would throw and skip
+  /// the rest of it, leaving the mail being read aloud.
   void _unhear() {
     final s = widget.speech;
     if (s == null || s.onSpeech != _onSpeech) return;
@@ -195,7 +197,6 @@ class _BriefingScreenState extends State<BriefingScreen>
     } else {
       s.clear(dropPending: true);
     }
-    if (mounted) setState(() {});
   }
 
   void _onSpeech() {
@@ -214,7 +215,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// Hands-free reading: on to the next mail, or says it's done.
   void _readNext() {
     if (_index == widget.mails.length - 1) {
-      _auto = false;
+      setState(() => _auto = false);
       _unhear();
       _reader.speak('안 읽은 메일을 다 읽었어요.');
       return;
@@ -234,8 +235,8 @@ class _BriefingScreenState extends State<BriefingScreen>
   }
 
   void _stopReading() {
-    _auto = false;
     _unhear();
+    setState(() => _auto = false);
     _reader.stop();
   }
 

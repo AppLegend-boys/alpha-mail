@@ -4,6 +4,13 @@
 
 ---
 
+## 메일 읽기 화면을 닫아도 낭독이 계속되고 예외가 남
+
+- **날짜:** 2026-12-08
+- **문제:** 로그에 `'_lifecycleState != _ElementLifecycle.defunct': is not true` (`_BriefingScreenState._readNext`). 화면은 닫혔는데 낭독은 다음 메일로 넘어가려 했어요.
+- **원인:** `dispose()`가 부르는 `_unhear()` 안에서 `setState`를 호출했어요. `dispose` 중에도 `mounted`는 true라 걸러지지 않고 예외가 나서, 뒤의 `_reader.stop()`이 실행되지 않았어요. “다음”을 듣는 중일 때만 생겨요.
+- **해결:** `lib/screens/mail_view.dart`의 `_unhear`에서 `setState`를 빼고, 다시 그려야 하는 호출부에서 해요. `test/mail_view_test.dart`로 확인.
+
 ## 음성 모드에서 메일을 읽는 중 “그만”·“다음”이 안 먹힘
 
 - **날짜:** 2026-11-07
