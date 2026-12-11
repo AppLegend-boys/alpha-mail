@@ -345,23 +345,26 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
                     in unit.length == 1 || _unfolded.contains(_bundleKey(unit))
                         ? unit
                         : const <Mail>[])
-                  MailTile(
-                    mail,
-                    read: _isRead(mail),
-                    showSource: _only == null && accounts.length > 1,
-                    showMarks:
-                        widget.folder != MailFolder.sent &&
-                        widget.folder != MailFolder.starred,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => BriefingScreen(
-                          from: [...widget.from, widget.folder.label],
-                          mails: mails,
-                          index: mails.indexOf(mail),
-                          onRead: _onRead,
-                          autoRead: false,
-                          speech: widget.speech,
+                  _Nested(
+                    nested: unit.length > 1,
+                    child: MailTile(
+                      mail,
+                      read: _isRead(mail),
+                      showSource: _only == null && accounts.length > 1,
+                      showMarks:
+                          widget.folder != MailFolder.sent &&
+                          widget.folder != MailFolder.starred,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => BriefingScreen(
+                            from: [...widget.from, widget.folder.label],
+                            mails: mails,
+                            index: mails.indexOf(mail),
+                            onRead: _onRead,
+                            autoRead: false,
+                            speech: widget.speech,
+                          ),
                         ),
                       ),
                     ),
@@ -578,6 +581,30 @@ class MailTile extends StatelessWidget {
 }
 
 /// A sender's automated mails folded into one row; tapping it opens them.
+/// A mail inside an unfolded bundle: set in, with a line down its side.
+class _Nested extends StatelessWidget {
+  const _Nested({required this.nested, required this.child});
+
+  final bool nested;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => !nested
+      ? child
+      : Container(
+          margin: const EdgeInsets.only(left: 16),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+                width: 2,
+              ),
+            ),
+          ),
+          child: child,
+        );
+}
+
 class BundleTile extends StatelessWidget {
   const BundleTile(
     this.mails, {
@@ -635,18 +662,12 @@ class BundleTile extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        '${mails.length}건',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
+                      StatusChip('묶음 ${mails.length}건', colors.primary),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    mails.first.subject,
+                    '${mails.first.subject} 외 ${mails.length - 1}건',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 15, color: grey),

@@ -148,9 +148,9 @@ void main() {
       ),
     );
     expect(find.text('github'), findsOneWidget);
-    expect(find.text('3건'), findsOneWidget);
-    expect(find.text('최신 실패'), findsOneWidget);
-    await tester.tap(find.text('3건'));
+    expect(find.text('묶음 3건'), findsOneWidget);
+    expect(find.text('최신 실패 외 2건'), findsOneWidget);
+    await tester.tap(find.text('묶음 3건'));
     expect(taps, 1);
   });
 }
