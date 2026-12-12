@@ -207,3 +207,18 @@ Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
     return null;
   }
 }
+
+/// Why a reply draft from Gemma must not be read back (for the log), or null
+/// when it is fine.
+String? draftProblem(String text) {
+  final t = text.trim();
+  if (t.length < 2) return '너무 짧음';
+  if (t.length > 600) return '너무 김';
+  if ('"\'“‘`'.contains(t[0])) return '따옴표로 시작';
+  if (t.contains(RegExp(r'[*#`]'))) return '마크다운';
+  if (RegExp(r'^(초안|답장)\s*:').hasMatch(t)) return '머리말';
+  final ko = RegExp(r'[가-힣]').allMatches(t).length;
+  final en = RegExp(r'[A-Za-z]').allMatches(t).length;
+  if (ko == 0 || ko * 2 < ko + en) return '한글이 아님';
+  return null;
+}

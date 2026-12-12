@@ -757,18 +757,38 @@ class _VoiceHomeState extends State<VoiceHome> {
     });
     await _stopMic();
     var text = '';
-    try {
-      text = await Summarizer.instance.complete(
-        replyPrompt(_replyTo!, said, draft: previous),
-      );
-    } catch (e) {
-      debugPrint('Gemma could not write the reply: $e');
+    // A second try with the same prompt: a bad first draft is often a fluke.
+    for (var i = 0; i < 2; i++) {
+      try {
+        text = await Summarizer.instance.complete(
+          replyPrompt(_replyTo!, said, draft: previous),
+        );
+      } catch (e) {
+        debugPrint('Gemma could not write the reply: $e');
+        text = '';
+      }
+      final problem = draftProblem(text);
+      if (problem == null) break;
+      debugPrint('Reply draft rejected: $problem');
     }
     if (!mounted || run != _run) return;
-    if (text.isEmpty) {
+    if (draftProblem(text) != null) {
       _misses = 0;
-      return _askReply(run, '답장을 쓰지 못했어요. 다시 말씀해 주세요.');
+      if (previous != null) {
+        setState(() => _say('고치지 못했어요.'));
+        await _stopMic();
+        await _reader.speak('고치지 못했어요.');
+        if (!mounted || run != _run) return;
+        return _readDraft();
+      }
+      const notice = '초안을 못 썼어요. 답장은 작성 화면에서 해 주세요.';
+      setState(() => _say(notice));
+      await _stopMic();
+      await _reader.speak(notice);
+      if (!mounted || run != _run) return;
+      return widget.onReply(_replyTo!);
     }
+    text = text.trim();
     _draftText = text;
     setState(() => _say(text));
     _readDraft();

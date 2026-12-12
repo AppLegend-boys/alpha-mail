@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:alpha_mail/voice/commands.dart';
 import 'package:alpha_mail/voice/model_downloads.dart';
 import 'package:alpha_mail/voice/speech.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
@@ -320,5 +321,21 @@ void main() {
     expect(isYesCommand('어제 회의'), isFalse);
     expect(isLaterCommand('나중에'), isTrue);
     expect(isLaterCommand('그만 읽어'), isTrue);
+  });
+
+  test('a spoken reply draft is checked before it is read', () {
+    expect(draftProblem('안녕하세요. 내일 보내 드리겠습니다.'), isNull);
+    for (final bad in [
+      '',
+      '네',
+      '가' * 601,
+      '"내일 보내겠습니다."',
+      '**내일** 보내겠습니다',
+      '초안: 내일 보내겠습니다',
+      'Sure, I will send it tomorrow.',
+      '12345 !!!',
+    ]) {
+      expect(draftProblem(bad), isNotNull, reason: bad);
+    }
   });
 }
