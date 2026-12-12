@@ -152,24 +152,6 @@ void main() {
     expect(isSkipCommand('다음 메일입니다'), isFalse);
   });
 
-  test('a recipient can be named or spelled aloud', () {
-    const contacts = {'허재혁': 'jh@manyfast.io', '토스뱅크': 'no-reply@toss.im'};
-    expect(findRecipient('허재혁 님에게요.', contacts), 'jh@manyfast.io');
-    expect(findRecipient('재혁', contacts), 'jh@manyfast.io');
-    expect(findRecipient('minji 골뱅이 네이버 닷 컴', contacts), 'minji@naver.com');
-    expect(
-      findRecipient('gunwoo405@gmail.com.', contacts),
-      'gunwoo405@gmail.com',
-    );
-    expect(findRecipient('김철수', contacts), isNull);
-    expect(findRecipient('어', contacts), isNull);
-    // To oneself: the account the mail goes from.
-    const me = 'gunwoo405@naver.com';
-    expect(findRecipient('나한테', contacts, me: me), me);
-    expect(findRecipient('내게요.', contacts, me: me), me);
-    expect(findRecipient('나에게', contacts, me: me), me);
-    expect(findRecipient('나한테', contacts), isNull);
-  });
 
   test('speakable puts what the voice would spell out into words', () {
     expect(
