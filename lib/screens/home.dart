@@ -334,12 +334,6 @@ class _HomeScreenState extends State<HomeScreen> {
         from: [homeLabel],
         accounts: _inbox.accounts,
         speech: _speech,
-        // Everyone who sent unread mail, so a recipient can be named aloud.
-        contacts: {
-          for (final m in _inbox.mails.reversed)
-            if (m.address.isNotEmpty)
-              m.from.replaceAll(RegExp(r'에게$'), ''): m.address,
-        },
       ),
     );
   }

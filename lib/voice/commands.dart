@@ -152,6 +152,7 @@ String intentPrompt(
       '"이전 메일" → {"action":"previous"}\n'
       '"답장해 줘" → {"action":"reply"}\n'
       '"괜찮다고 보내자" → {"action":"reply","content":"괜찮다"}\n'
+      '"내일 보내겠다고 답장해 줘" → {"action":"reply","content":"내일 보내겠다"}\n'
       '메일을 찾아 달라는 말은 search로, 날짜는 며칠 전인지로만 쓰고 계산하지 마세요.\n'
       '앱에게 하는 말이 아니면(다른 사람과의 대화, 앱이 읽어 준 메일 문장) '
       '→ {"action":"none"}\n'
@@ -206,4 +207,21 @@ Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
     debugPrint('Gemma could not judge "$said": $e');
     return null;
   }
+}
+
+/// Why a reply draft from Gemma must not be read back (for the log), or null
+/// when it is fine.
+String? draftProblem(String text) {
+  final t = text.trim();
+  if (t.length < 2) return '너무 짧음';
+  if (t.length > 600) return '너무 김';
+  if ('"\'“‘`'.contains(t[0])) return '따옴표로 시작';
+  if (t.contains(RegExp(r'\*\*|`|^#', multiLine: true))) return '마크다운';
+  if (RegExp(r'^(초안|답장)\s*:').hasMatch(t)) return '머리말';
+  // Addresses and links are Latin by nature; they don't make a draft foreign.
+  final words = t.replaceAll(RegExp(r'\S+@\S+\.[A-Za-z]+|https?://\S+'), '');
+  final ko = RegExp(r'[가-힣]').allMatches(words).length;
+  final en = RegExp(r'[A-Za-z]').allMatches(words).length;
+  if (ko == 0 || ko * 2 < ko + en) return '한글이 아님';
+  return null;
 }
