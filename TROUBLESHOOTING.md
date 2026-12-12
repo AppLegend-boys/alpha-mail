@@ -4,6 +4,20 @@
 
 ---
 
+## 메일 내용이 폰 시스템 로그에 남음
+
+- **날짜:** 2026-12-08
+- **문제:** `adb logcat`에 Gemma에게 보낸 입력(메일 보낸 사람·제목·본문)이 그대로 찍힘. `flutter`와 `native` 두 태그.
+- **원인:** `flutter_gemma`가 입력과 답을 `debugPrint`하고, LiteRT-LM 엔진도 INFO 로그로 입력을 남겨요.
+- **해결:** `lib/main.dart`의 `withoutGemma`가 라이브러리에서 부른 `debugPrint`를 버리고, `MainActivity.kt`에서 `Engine.setNativeMinLogSeverity(LogSeverity.ERROR)`. `android/app/build.gradle.kts`의 `litertlm-android` 버전은 `flutter_gemma`를 올릴 때 같이 맞춰요. iOS는 확인 안 함. 난독화 빌드(`--obfuscate`)에서는 Dart 쪽 거름이 동작하는지 다시 확인해야 해요.
+
+## 메일 읽기 화면을 닫아도 낭독이 계속되고 예외가 남
+
+- **날짜:** 2026-12-08
+- **문제:** 로그에 `'_lifecycleState != _ElementLifecycle.defunct': is not true` (`_BriefingScreenState._readNext`). 화면은 닫혔는데 낭독은 다음 메일로 넘어가려 했어요.
+- **원인:** `dispose()`가 부르는 `_unhear()` 안에서 `setState`를 호출했어요. `dispose` 중에도 `mounted`는 true라 걸러지지 않고 예외가 나서, 뒤의 `_reader.stop()`이 실행되지 않았어요. “다음”을 듣는 중일 때만 생겨요.
+- **해결:** `lib/screens/mail_view.dart`의 `_unhear`에서 `setState`를 빼고, 다시 그려야 하는 호출부에서 해요. `test/mail_view_test.dart`로 확인.
+
 ## 음성 모드에서 메일을 읽는 중 “그만”·“다음”이 안 먹힘
 
 - **날짜:** 2026-11-07

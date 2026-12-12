@@ -50,3 +50,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Only to compile MainActivity's log level call; flutter_gemma ships it.
+    // Same version as flutter_gemma's.
+    compileOnly("com.google.ai.edge.litertlm:litertlm-android:0.10.0")
+}

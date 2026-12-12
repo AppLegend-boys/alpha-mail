@@ -366,14 +366,14 @@ class _HomeScreenState extends State<HomeScreen> {
       reader.stop();
       return setState(() => _asking = false);
     }
-    final count = _unreadCount;
-    if (_inbox.mails.isEmpty) {
+    final count = _inbox.toReadCount;
+    if (_inbox.toRead.isEmpty) {
       await reader.speak(
         _inbox.loading
             ? '메일을 불러오는 중이에요. 잠시 뒤에 다시 불러 주세요.'
             : _inbox.error != null
             ? '메일을 불러오지 못했어요.'
-            : '안 읽은 메일이 없어요.',
+            : '읽을 새 메일이 없어요.',
       );
       return;
     }
@@ -396,14 +396,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openBriefing() async {
-    final mails = _inbox.mails;
+    final mails = _inbox.toRead;
     if (_opening) return;
     _opening = true;
     try {
       if (_speech.listening) await _speech.toggleListening();
       if (!mounted) return;
       if (mails.isEmpty) {
-        showProblem(context, _inbox.error ?? '안 읽은 메일이 없어요');
+        showProblem(context, _inbox.error ?? '읽을 새 메일이 없어요');
         return;
       }
       await _push(
@@ -805,7 +805,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // 01 voice home ⇄ 02 listening share this screen.
           if (_speech.listening || _asking) ...[
             _Bubble(
-              '안 읽은 메일이 $_unreadCount건 있어요. 읽어드릴까요?',
+              '안 읽은 메일이 ${_inbox.toReadCount}건 있어요. 읽어드릴까요?',
               hint: '"어, 해줘" 또는 "나중에"',
             ),
           ] else ...[
@@ -823,8 +823,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant),
               ),
             ),
+            if (_inbox.highlights case final line?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Text(
+                  line,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: colors.primary,
+                  ),
+                ),
+              ),
             const SizedBox(height: 20),
-            if (_unreadCount > 0 && !_notNow) ...[
+            if (_inbox.toReadCount > 0 && !_notNow) ...[
               VoiceCard(
                 padding: const EdgeInsets.all(18),
                 child: Column(
@@ -850,7 +862,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '안 읽은 메일 $_unreadCount건을\n읽어드릴까요?',
+                      '안 읽은 메일 ${_inbox.toReadCount}건을\n읽어드릴까요?',
                       style: const TextStyle(
                         fontSize: 22,
                         height: 1.3,
@@ -951,7 +963,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       speech: _speech,
                       downloads: _downloads,
                       inbox: _inbox,
-                      unread: _unreadCount,
+                      unread: _inbox.toReadCount,
                       autoAsks: _autoAsks,
                       greeting: dateLine,
                       onDownload: onMic == null || _speech.loaded

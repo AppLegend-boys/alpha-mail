@@ -20,6 +20,9 @@ class Mail {
     this.messageId,
     this.partial = false,
     this.folder = MailFolder.all,
+    this.sender = '',
+    this.flagged = false,
+    this.bulk = false,
   });
 
   /// Fetched without its attachments for the list: [body] is only the text
@@ -57,7 +60,47 @@ class Mail {
 
   /// Already read when fetched, or sent by the user.
   final bool seen;
+
+  /// From address in lower case; [address] may be the reply-to.
+  final String sender;
+
+  /// Starred (\\Flagged).
+  final bool flagged;
+
+  /// Mass mail: it has a List-Unsubscribe header.
+  final bool bulk;
 }
+
+/// Declared in the order mail is read aloud. [promo] is advertising only by
+/// the model's judgement, so it is still read, last; [ad] carries the legal
+/// mark and is never read.
+enum MailKind { important, normal, bulk, promo, ad }
+
+/// Important wins, so an ad mark never hides mail from someone the user
+/// writes to.
+MailKind mailKind(Mail mail) {
+  // UIDs are per mailbox, so the inbox's mean nothing in sent or trash.
+  final inInbox =
+      mail.folder != MailFolder.sent && mail.folder != MailFolder.trash;
+  bool judged(Set<int>? uids) => inInbox && (uids?.contains(mail.uid) ?? false);
+  if (mail.flagged ||
+      judged(mail.account?.aiImportant) ||
+      (mail.account?.sentTo.contains(mail.sender) ?? false)) {
+    return MailKind.important;
+  }
+  // The mark Korean law requires on advertising mail.
+  if (mail.subject.trimLeft().startsWith(RegExp(r'\(광고\)|\[광고\]'))) {
+    return MailKind.ad;
+  }
+  if (judged(mail.account?.aiAds)) return MailKind.promo;
+  return mail.bulk ? MailKind.bulk : MailKind.normal;
+}
+
+/// [newestFirst] in the order to read aloud, without ads.
+List<Mail> readOrder(List<Mail> newestFirst) => [
+  for (final kind in MailKind.values)
+    if (kind != MailKind.ad) ...newestFirst.where((m) => mailKind(m) == kind),
+];
 
 /// Marks [mail] read on its server, then tells [onRead]. Best effort: a
 /// failure just leaves it unread.
@@ -72,6 +115,28 @@ void markRead(Mail mail, void Function(Mail)? onRead) {
           },
         );
   }
+}
+
+/// [markRead] for mails of one account, as a bundle is.
+void markAllRead(List<Mail> mails, void Function(Mail)? onRead) {
+  final unread = [
+    for (final m in mails)
+      if (!m.seen && m.uid != null) m,
+  ];
+  final account = unread.firstOrNull?.account;
+  if (account == null) return;
+  account
+      .markSeenAll([for (final m in unread) m.uid!])
+      .then(
+        (_) {
+          for (final m in unread) {
+            onRead?.call(m);
+          }
+        },
+        onError: (Object e) {
+          debugPrint('mark read failed: $e');
+        },
+      );
 }
 
 const mockMails = [
