@@ -786,6 +786,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       await _stopMic();
       await _reader.speak(notice);
       if (!mounted || run != _run) return;
+      _pause();
       return widget.onReply(_replyTo!);
     }
     text = text.trim();
