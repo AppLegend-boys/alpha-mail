@@ -316,6 +316,13 @@ void main() {
 
   test('a spoken reply draft is checked before it is read', () {
     expect(draftProblem('안녕하세요. 내일 보내 드리겠습니다.'), isNull);
+    for (final ok in [
+      '3시에 John과 회의 괜찮습니다.',
+      '주문번호 #1234 확인했습니다.',
+      'hong@naver.com으로 보내 드리겠습니다.',
+    ]) {
+      expect(draftProblem(ok), isNull, reason: ok);
+    }
     for (final bad in [
       '',
       '네',
@@ -325,6 +332,8 @@ void main() {
       '초안: 내일 보내겠습니다',
       'Sure, I will send it tomorrow.',
       '12345 !!!',
+      '# 제목\n내일 보내겠습니다',
+      '**굵게** 보내겠습니다',
     ]) {
       expect(draftProblem(bad), isNotNull, reason: bad);
     }

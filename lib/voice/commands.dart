@@ -216,10 +216,12 @@ String? draftProblem(String text) {
   if (t.length < 2) return '너무 짧음';
   if (t.length > 600) return '너무 김';
   if ('"\'“‘`'.contains(t[0])) return '따옴표로 시작';
-  if (t.contains(RegExp(r'[*#`]'))) return '마크다운';
+  if (t.contains(RegExp(r'\*\*|`|^#', multiLine: true))) return '마크다운';
   if (RegExp(r'^(초안|답장)\s*:').hasMatch(t)) return '머리말';
-  final ko = RegExp(r'[가-힣]').allMatches(t).length;
-  final en = RegExp(r'[A-Za-z]').allMatches(t).length;
+  // Addresses and links are Latin by nature; they don't make a draft foreign.
+  final words = t.replaceAll(RegExp(r'\S+@\S+\.[A-Za-z]+|https?://\S+'), '');
+  final ko = RegExp(r'[가-힣]').allMatches(words).length;
+  final en = RegExp(r'[A-Za-z]').allMatches(words).length;
   if (ko == 0 || ko * 2 < ko + en) return '한글이 아님';
   return null;
 }

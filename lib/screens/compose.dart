@@ -114,7 +114,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   /// understand.
   int _asked = 0;
 
-  /// The body came from dictating, so the mic picks up at the recipient or
+  /// The body came from dictating, so the mic picks up at
   /// 보낼까요? instead of asking for the body again.
   bool _dictated = false;
 

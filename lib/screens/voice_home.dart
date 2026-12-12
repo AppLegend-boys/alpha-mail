@@ -720,7 +720,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       return _sayThenNext('예시 메일에는 답장할 수 없어요.', run);
     }
     if (!mail.repliesToSender) {
-      return _sayThenNext('받는 사람이 달라서 말로는 못 보내요. 작성 화면에서 확인해 주세요.', run);
+      return _sayThenNext('받는 사람이 달라서 말로는 못 보내요. 메일 화면에서 답장해 주세요.', run);
     }
     _replyTo = mail;
     _misses = 0;
@@ -762,6 +762,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     var text = '';
     // A second try with the same prompt: a bad first draft is often a fluke.
     for (var i = 0; i < 2; i++) {
+      if (!mounted || run != _run) return;
       try {
         text = await Summarizer.instance.complete(
           replyPrompt(_replyTo!, said, draft: previous),
