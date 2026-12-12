@@ -639,3 +639,37 @@ class Brand extends StatelessWidget {
     semanticLabel: 'Alpha-mail',
   );
 }
+
+/// The long-press menu of a text field (복사·붙여넣기…) in the app's look:
+/// a white rounded card with ink text, instead of the platform's default.
+Widget appContextMenu(BuildContext context, EditableTextState state) {
+  final colors = Theme.of(context).colorScheme;
+  final anchors = state.contextMenuAnchors;
+  return TextSelectionToolbar(
+    anchorAbove: anchors.primaryAnchor,
+    anchorBelow: anchors.secondaryAnchor ?? anchors.primaryAnchor,
+    toolbarBuilder: (context, child) => Material(
+      color: colors.surfaceContainer,
+      elevation: 6,
+      shadowColor: const Color(0x33000000),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    ),
+    children: [
+      for (final item in state.contextMenuButtonItems)
+        TextSelectionToolbarTextButton(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          onPressed: item.onPressed,
+          child: Text(
+            AdaptiveTextSelectionToolbar.getButtonLabel(context, item),
+            style: TextStyle(
+              color: colors.primary,
+              fontWeight: FontWeight.w600,
+              fontSize: 16,
+            ),
+          ),
+        ),
+    ],
+  );
+}
