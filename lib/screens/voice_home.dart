@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
+import '../mail/search.dart';
 import '../mail/summary.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
@@ -135,6 +136,9 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// "처음부터" after some were read and left the inbox's list.
   List<Mail> _all = const [];
 
+  /// What a search found, waiting for the answer to "읽어 드릴까요?".
+  List<Mail>? _found;
+
   // shortcut: Gemma sees only this many mails, which keeps its wait near a
   // second; raise it if people with full inboxes ask for older ones.
   static const _listMax = 30;
@@ -222,6 +226,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _run++;
     _talk++;
     _all = const [];
+    _found = null;
     _reader.stop();
     _stopMic();
     setState(() {
@@ -395,6 +400,9 @@ class _VoiceHomeState extends State<VoiceHome> {
             unread: unread.length,
             reading: reading,
             now: DateTime.now(),
+            senders: {
+              for (final m in listed) m.from.replaceAll(RegExp(r'에게$'), ''),
+            }.toList(),
           ),
         ),
       );
@@ -408,9 +416,12 @@ class _VoiceHomeState extends State<VoiceHome> {
       case IntentAction.later:
         _quit();
       case IntentAction.read:
+        // After a search, "읽어 줘" reads what it found.
+        final found = _found;
+        _found = null;
         _startReading(switch (intent!.mails) {
           final picked? => pickMails(listed, picked),
-          null => null,
+          null => found,
         });
       case IntentAction.reply:
         if (reading) _startReply(content: intent!.content);
@@ -426,10 +437,39 @@ class _VoiceHomeState extends State<VoiceHome> {
           _reader.stop();
           _previous();
         }
-      // Search is wired in the next task; until then it counts as not understood.
-      case IntentAction.none || IntentAction.search || null:
+      case IntentAction.search:
+        _search(intent!.query!);
+      case IntentAction.none || null:
         if (!reading) _missed(heard: true);
     }
+  }
+
+  /// Looks for the mail [q] describes on every account, says what it found
+  /// and asks whether to read it.
+  Future<void> _search(MailQuery q) async {
+    final run = ++_run;
+    _reader.stop();
+    await _stopMic();
+    final searching = widget.inbox.search(q);
+    setState(() {
+      _step = VoiceStep.asking;
+      _say('찾는 중이에요.');
+    });
+    await _reader.speak('찾는 중이에요.');
+    final r = await searching;
+    if (!mounted || run != _run) return;
+    final failed = r.failed.isNotEmpty ? '메일을 찾지 못했어요. (S-01)' : null;
+    final text = r.mails.isNotEmpty
+        ? '${r.mails.length}건 찾았어요. 읽어 드릴까요?'
+        : r.tooMany
+        ? '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.'
+        : failed ?? '${q.describe()}은 없었어요.';
+    _found = r.mails.isEmpty ? null : r.mails;
+    setState(() => _say(text));
+    if (failed != null) showProblem(context, failed);
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    _listen(run);
   }
 
   /// Nothing heard, or nothing it understood: says what it can take and
