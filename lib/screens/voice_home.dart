@@ -426,7 +426,8 @@ class _VoiceHomeState extends State<VoiceHome> {
           _reader.stop();
           _previous();
         }
-      case IntentAction.none || null:
+      // Search is wired in the next task; until then it counts as not understood.
+      case IntentAction.none || IntentAction.search || null:
         if (!reading) _missed(heard: true);
     }
   }

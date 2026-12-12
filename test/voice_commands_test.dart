@@ -73,4 +73,46 @@ void main() {
     expect(replySubject('회의'), 'Re: 회의');
     expect(replySubject('RE: 회의'), 'RE: 회의');
   });
+
+  test(
+    'parseIntent reads a search, and refuses one with nothing to search',
+    () {
+      final i = parseIntent(
+        '{"action":"search","from":"김민지","aroundDaysAgo":30}',
+      )!;
+      expect(i.action, IntentAction.search);
+      expect(i.query!.from, '김민지');
+      expect(i.query!.aroundDaysAgo, 30);
+      // No usable condition: nothing to ask the server, so it counts as none.
+      expect(parseIntent('{"action":"search"}')!.action, IntentAction.none);
+      expect(
+        parseIntent(
+          '{"action":"search","from":" ","aroundDaysAgo":-1}',
+        )!.action,
+        IntentAction.none,
+      );
+    },
+  );
+
+  test('intentPrompt lists the senders it knows and shows searches', () {
+    final prompt = intentPrompt(
+      '김민지 메일 찾아줘',
+      mails: const [],
+      unread: 0,
+      reading: false,
+      now: DateTime(2026, 12, 12),
+      senders: ['김민지', '박서준'],
+    );
+    expect(prompt, contains('김민지, 박서준'));
+    expect(prompt, contains('"action":"search"'));
+    expect(prompt, contains('"aroundDaysAgo":30'));
+    final none = intentPrompt(
+      '찾아줘',
+      mails: const [],
+      unread: 0,
+      reading: false,
+      now: DateTime(2026, 12, 12),
+    );
+    expect(none, isNot(contains('아는 보낸 사람')));
+  });
 }
