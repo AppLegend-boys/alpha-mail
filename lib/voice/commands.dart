@@ -152,6 +152,7 @@ String intentPrompt(
       '"이전 메일" → {"action":"previous"}\n'
       '"답장해 줘" → {"action":"reply"}\n'
       '"괜찮다고 보내자" → {"action":"reply","content":"괜찮다"}\n'
+      '"내일 보내겠다고 답장해 줘" → {"action":"reply","content":"내일 보내겠다"}\n'
       '메일을 찾아 달라는 말은 search로, 날짜는 며칠 전인지로만 쓰고 계산하지 마세요.\n'
       '앱에게 하는 말이 아니면(다른 사람과의 대화, 앱이 읽어 준 메일 문장) '
       '→ {"action":"none"}\n'

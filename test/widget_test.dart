@@ -347,4 +347,10 @@ void main() {
       expect(draftProblem(bad), isNotNull, reason: bad);
     }
   });
+
+  test('a reply with its content is parsed in one go', () {
+    final intent = parseIntent('{"action":"reply","content":"내일 보내겠다"}');
+    expect(intent?.action, IntentAction.reply);
+    expect(intent?.content, '내일 보내겠다');
+  });
 }
