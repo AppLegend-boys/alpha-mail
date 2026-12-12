@@ -148,7 +148,12 @@ class _BriefingScreenState extends State<BriefingScreen>
   String _intro(Mail mail, bool next) {
     _streak = next && _lastFrom == mail.from ? _streak + 1 : 0;
     _lastFrom = mail.from;
-    return spokenIntro(mail.from, mail.subject, streak: _streak);
+    return spokenIntro(
+      mail.from,
+      mail.subject,
+      streak: _streak,
+      date: mail.date,
+    );
   }
 
   /// Reads who and what, then the AI summary once it's written (the whole

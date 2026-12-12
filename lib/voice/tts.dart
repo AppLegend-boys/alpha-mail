@@ -393,10 +393,34 @@ String _withoutLead(String subject) {
   return subject;
 }
 
-/// "깃허브 봇이 보냈어요. 수동 테스트 설치 안내 이슈 57번." [streak] is how
-/// many mails just before this one came from the same sender; it changes
-/// the wording so a run of them doesn't repeat itself.
-String spokenIntro(String from, String subject, {int streak = 0}) {
+/// When a mail came, as it is said before the sender: "오늘", "어제",
+/// "3일 전에", then from a week back the date ("11월 12일에"), with the year
+/// when it isn't this one. Empty without a date.
+String _spokenWhen(DateTime? date, DateTime now) {
+  if (date == null) return '';
+  final d = date.toLocal();
+  final days = DateTime(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime(d.year, d.month, d.day)).inDays;
+  if (days <= 0) return '오늘 ';
+  if (days == 1) return '어제 ';
+  if (days < 7) return '$days일 전에 ';
+  return '${d.year == now.year ? '' : '${d.year}년 '}${d.month}월 ${d.day}일에 ';
+}
+
+/// "어제 깃허브 봇이 보냈어요. 수동 테스트 설치 안내 이슈 57번." [streak] is
+/// how many mails just before this one came from the same sender; it changes
+/// the wording so a run of them doesn't repeat itself. [date] is when the
+/// mail came ([now] is for tests).
+String spokenIntro(
+  String from,
+  String subject, {
+  int streak = 0,
+  DateTime? date,
+  DateTime? now,
+}) {
   final name = spokenSender(from);
   final last = name.runes.last;
   // A syllable with a final consonant takes 이, otherwise 가.
@@ -410,7 +434,8 @@ String spokenIntro(String from, String subject, {int streak = 0}) {
       ? '보낸 전달 메일이에요'
       : '보낸 답장이에요';
   final also = ['', '이번에도 ', '또 ', '계속 '][streak.clamp(0, 3)];
-  return '$also$name$g $what.\n${spokenTitle(subject)}.';
+  final when = _spokenWhen(date, now ?? DateTime.now());
+  return '$also$when$name$g $what.\n${spokenTitle(subject)}.';
 }
 
 /// A sender as read aloud: a known service by its Korean name, "봇" added

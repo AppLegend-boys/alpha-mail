@@ -49,4 +49,33 @@ void moreCommandTests() {
     expect(parseIntent('{"action":"stop"}')?.action, IntentAction.stop);
     expect(parseIntent('{"action":"previous"}')?.action, IntentAction.previous);
   });
+
+  test('intro says when the mail came, by the day', () {
+    final now = DateTime(2026, 12, 12, 15);
+    String say(DateTime? date, {int streak = 0, String subject = '빌드 실패'}) =>
+        spokenIntro(
+          'github-actions[bot]',
+          subject,
+          streak: streak,
+          date: date,
+          now: now,
+        );
+    expect(say(DateTime(2026, 12, 12, 9)), '오늘 깃허브 봇이 보냈어요.\n빌드 실패.');
+    expect(say(DateTime(2026, 12, 11, 23)), '어제 깃허브 봇이 보냈어요.\n빌드 실패.');
+    expect(say(DateTime(2026, 12, 9)), '3일 전에 깃허브 봇이 보냈어요.\n빌드 실패.');
+    // A week or more back: the date itself, as in "한 달 전쯤" mail.
+    expect(say(DateTime(2026, 12, 5)), '12월 5일에 깃허브 봇이 보냈어요.\n빌드 실패.');
+    expect(say(DateTime(2026, 11, 12)), '11월 12일에 깃허브 봇이 보냈어요.\n빌드 실패.');
+    expect(say(DateTime(2025, 11, 12)), '2025년 11월 12일에 깃허브 봇이 보냈어요.\n빌드 실패.');
+    expect(
+      say(DateTime(2026, 12, 11), streak: 1),
+      '이번에도 어제 깃허브 봇이 보냈네요.\n빌드 실패.',
+    );
+    expect(
+      say(DateTime(2026, 11, 12), subject: 'Re: 견적'),
+      '11월 12일에 깃허브 봇이 보낸 답장이에요.\n견적.',
+    );
+    // No date on the mail: as before.
+    expect(say(null), '깃허브 봇이 보냈어요.\n빌드 실패.');
+  });
 }
