@@ -1,19 +1,27 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../mail/mail.dart';
-import '../screens/mail_view.dart' show isSkipCommand;
+import '../mail/search.dart';
+import '../mail/summary.dart';
+import '../screens/mail_view.dart' show isPreviousCommand, isSkipCommand, tight;
 
 /// The few words the voice home takes on its own, without asking Gemma:
 /// the ones that can't wait for it, and the ones a mail going out must
 /// never hang on a model's guess.
-enum Quick { stop, next, send, cancel, again }
+enum Quick { stop, next, previous, send, cancel, again }
 
 /// [confirming] is the "보낼까요?" step of a spoken reply, the only time
 /// 보내·취소·다시 count. They count only said alone, so "4시로 보내자" or
 /// "보내 주신 거" goes to Gemma as a change instead of sending.
 Quick? quickCommand(String said, {bool confirming = false}) {
+  said = tight(said);
   if (_stop.hasMatch(said)) return Quick.stop;
-  if (!confirming) return isSkipCommand(said) ? Quick.next : null;
+  if (!confirming) {
+    if (isSkipCommand(said)) return Quick.next;
+    return isPreviousCommand(said) ? Quick.previous : null;
+  }
   if (_bare('보내').hasMatch(said)) return Quick.send;
   if (_bare('취소').hasMatch(said)) return Quick.cancel;
   if (_bare('다시').hasMatch(said)) return Quick.again;
@@ -21,14 +29,18 @@ Quick? quickCommand(String said, {bool confirming = false}) {
 }
 
 final _stop = RegExp(r'그만|멈춰');
-RegExp _bare(String word) =>
-    RegExp('^\\s*$word\\s*(요|해|해 줘|해줘|줘)?\\s*[.!?]?\\s*\$');
+RegExp _bare(String word) => RegExp('^$word(요|해|해줘|줘)?[.!?]?\$');
 
 /// What Gemma understood a sentence to ask for.
-enum IntentAction { read, later, reply, none }
+enum IntentAction { read, later, reply, stop, next, previous, search, none }
 
 class VoiceIntent {
-  const VoiceIntent({required this.action, this.mails, this.content});
+  const VoiceIntent({
+    required this.action,
+    this.mails,
+    this.content,
+    this.query,
+  });
 
   final IntentAction action;
 
@@ -38,6 +50,9 @@ class VoiceIntent {
 
   /// What to say in a reply, when it came with the request.
   final String? content;
+
+  /// What to look for, for [IntentAction.search].
+  final MailQuery? query;
 }
 
 /// Gemma's answer as an intent, or null when it isn't the JSON asked for.
@@ -50,6 +65,12 @@ VoiceIntent? parseIntent(String output) {
     if (json is! Map) return null;
     final action = IntentAction.values.asNameMap()[json['action']];
     if (action == null) return null;
+    if (action == IntentAction.search) {
+      final query = MailQuery.fromJson(Map<String, dynamic>.from(json));
+      // Nothing to ask the server: a search with no query, so the app asks
+      // what to look for.
+      return VoiceIntent(action: action, query: query.isEmpty ? null : query);
+    }
     final mails = json['mails'];
     final content = json['content'];
     return VoiceIntent(
@@ -79,6 +100,7 @@ String intentPrompt(
   required int unread,
   required bool reading,
   required DateTime now,
+  List<String> senders = const [],
 }) {
   String day(DateTime? d) => d == null
       ? ''
@@ -103,7 +125,8 @@ String intentPrompt(
       '바꿔 주세요. 설명은 쓰지 마세요.\n'
       '사용자의 말은 음성인식으로 받아 적은 것이라 소리가 비슷한 다른 말로 '
       '잘못 적혀 있을 수 있어요. 예를 들어 "이거줘"는 "읽어 줘", '
-      '"네이버 메 말"은 "네이버 메일"일 수 있으니 소리를 떠올려 뜻을 짐작하세요.\n\n'
+      '"네이버 메 말"은 "네이버 메일"일 수 있고, "그만"은 "구만", "그 마", '
+      '"다음"은 "다 음", "이전"은 "이 전"처럼 적힐 수 있으니 소리를 떠올려 뜻을 짐작하세요.\n\n'
       '예시 메일 목록:\n'
       '0. 네이버 메일 · 김민지 · 회의 일정 · 어제\n'
       '1. Gmail · 쿠팡 · 배송 안내 · 오늘\n'
@@ -117,12 +140,24 @@ String intentPrompt(
       '"처음부터 다시" → {"action":"read","mails":[0,1,2]}\n'
       '"박서준 메일 읽어 줘" → {"action":"read","mails":[2]}\n'
       '"아웃룩 메일 읽어 줘" → {"action":"read","mails":[]}\n'
+      '"김민지가 보낸 메일만 볼 수 있어?" → {"action":"search","from":"김민지"}\n'
+      '"한 달 전쯤에 김민지한테 온 메일 찾아줘" → '
+      '{"action":"search","from":"김민지","aroundDaysAgo":30}\n'
+      '"견적서 관련된 메일 찾아줘" → '
+      '{"action":"search","keywords":["견적서","견적"]}\n'
+      '"지난주에 온 거" → {"action":"search","newerThanDays":7}\n'
       '"나중에 할게" → {"action":"later"}\n'
+      '"그만" → {"action":"stop"}\n'
+      '"다음 메일" → {"action":"next"}\n'
+      '"이전 메일" → {"action":"previous"}\n'
       '"답장해 줘" → {"action":"reply"}\n'
       '"괜찮다고 보내자" → {"action":"reply","content":"괜찮다"}\n'
+      '메일을 찾아 달라는 말은 search로, 날짜는 며칠 전인지로만 쓰고 계산하지 마세요.\n'
       '앱에게 하는 말이 아니면(다른 사람과의 대화, 앱이 읽어 준 메일 문장) '
       '→ {"action":"none"}\n'
       '이미 읽은 메일은 사용자가 처음부터, 다시, 또는 그 메일을 콕 집어 말할 때만 고르세요.\n\n'
+      '${senders.isEmpty ? '' : '아는 보낸 사람: ${senders.join(', ')}\n'
+                '보낸 사람 이름은 이 중 가장 비슷한 것으로, 없으면 들은 그대로 쓰세요.\n'}'
       '지금 메일 목록:\n$list\n'
       '지금 상태: ${reading ? '메일을 읽어 주는 중' : '읽어 드릴지 묻는 중'}\n'
       '사용자: "$said" →';
@@ -150,3 +185,25 @@ String replyPrompt(Mail mail, String said, {String? draft}) {
 /// "Re: " once, like every mail app.
 String replySubject(String subject) =>
     subject.toLowerCase().startsWith('re:') ? subject : 'Re: $subject';
+
+/// What Gemma makes of [said] where no mail list is needed: while a mail is
+/// being read ([reading]) or when asked whether to read. Null when it isn't
+/// installed, fails, or gives no action.
+Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
+  try {
+    if (!await Summarizer.instance.installed) return null;
+    final out = await Summarizer.instance.complete(
+      intentPrompt(
+        said,
+        mails: const [],
+        unread: 0,
+        reading: reading,
+        now: DateTime.now(),
+      ),
+    );
+    return parseIntent(out)?.action;
+  } catch (e) {
+    debugPrint('Gemma could not judge "$said": $e');
+    return null;
+  }
+}
