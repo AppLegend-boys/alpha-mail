@@ -80,6 +80,16 @@ final Map<String, Problem> problems = {
       ('마이크로소프트 앱 권한 열기', Uri.parse('https://account.live.com/consent/Manage')),
     ],
   ),
+  'S-01': (
+    title: '메일 찾기 실패',
+    cause: '메일 서버가 시간 안에 답하지 않았거나 검색을 받아 주지 않았어요.',
+    steps: [
+      '와이파이나 모바일 데이터가 켜져 있는지 확인해 주세요.',
+      '잠시 뒤에 다시 말씀해 주세요.',
+      '계속되면 메일 연동하기에서 계정을 [연결 해제]한 뒤 다시 연결해 주세요.',
+    ],
+    links: [],
+  ),
   'V-01': (
     title: '읽기 목소리 모델 없음',
     cause:

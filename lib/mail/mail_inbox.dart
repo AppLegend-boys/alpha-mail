@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'mail.dart';
 import 'mail_account.dart';
+import 'search.dart';
 import '../widgets.dart';
 
 /// Linked mail accounts, and each one's unread mails or load error by
@@ -29,6 +30,28 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   void notifyListeners() {
     _mails = null;
     super.notifyListeners();
+  }
+
+  /// Searches every linked account at once. One that fails or doesn't
+  /// answer in 15 seconds is named in `failed`; the others still count.
+  Future<SearchResult> search(MailQuery q) async {
+    final failed = <String>[];
+    Future<({List<Mail> mails, bool tooMany})?> one(MailAccount a) async {
+      try {
+        return await a.search(q).timeout(const Duration(seconds: 15));
+      } catch (e) {
+        debugPrint('Search on ${a.address} failed: $e');
+        failed.add(a.address);
+        return null;
+      }
+    }
+
+    final found = [for (final r in await Future.wait(accounts.map(one))) ?r];
+    return (
+      mails: mergeFound([for (final r in found) r.mails]),
+      tooMany: found.any((r) => r.tooMany),
+      failed: failed,
+    );
   }
 
   String? get error => errors.isEmpty ? null : errors.values.join('\n');

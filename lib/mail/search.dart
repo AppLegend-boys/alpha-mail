@@ -121,3 +121,32 @@ class MailQuery {
 class _Raw extends SearchTerm {
   const _Raw(super.term);
 }
+
+/// What a search over the linked accounts found.
+typedef SearchResult = ({List<Mail> mails, bool tooMany, List<String> failed});
+
+/// How many mails a search shows, and how many candidates the app will read
+/// through for a word the server can't find in a Korean body.
+const searchShown = 10;
+const searchCandidates = 50;
+
+/// The [perAccount] finds as one list, newest first (undated last), at most
+/// [limit].
+List<Mail> mergeFound(List<List<Mail>> perAccount, {int limit = searchShown}) =>
+    ([for (final list in perAccount) ...list]..sort(
+          (a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)),
+        ))
+        .take(limit)
+        .toList();
+
+/// Of the [candidates] the server narrowed to (out of [total]), the ones
+/// with a keyword in their text. More than [searchCandidates] are too many
+/// to look through, and none are shown rather than a few.
+({List<Mail> mails, bool tooMany}) narrowByBody(
+  List<Mail> candidates,
+  int total,
+  MailQuery q, {
+  int limit = searchShown,
+}) => total > searchCandidates
+    ? (mails: <Mail>[], tooMany: true)
+    : (mails: candidates.where(q.matches).take(limit).toList(), tooMany: false);

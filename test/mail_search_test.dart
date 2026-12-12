@@ -89,4 +89,41 @@ void main() {
     expect(const MailQuery(keywords: ['견적서']).describe(), '견적서 메일');
     expect(const MailQuery(newerThanDays: 7).describe(), '최근 7일의 메일');
   });
+
+  Mail at(String subject, DateTime? date, {String body = ''}) =>
+      Mail('a', subject, body, '1분', '', date: date);
+
+  test(
+    'mergeFound puts the newest first, undated last, and stops at limit',
+    () {
+      final a = [
+        at('a1', DateTime(2026, 12, 1)),
+        at('a2', DateTime(2026, 10, 1)),
+      ];
+      final b = [at('b1', DateTime(2026, 11, 1)), at('b2', null)];
+      expect(
+        [
+          for (final m in mergeFound([a, b])) m.subject,
+        ],
+        ['a1', 'b1', 'a2', 'b2'],
+      );
+      expect(mergeFound([a, b], limit: 2).length, 2);
+    },
+  );
+
+  test('narrowByBody checks the text, and refuses a crowd of candidates', () {
+    const q = MailQuery(keywords: ['견적']);
+    final crowd = [for (var i = 0; i < 50; i++) at('m$i', null)];
+    // Too many to look in: say so rather than showing a few.
+    final many = narrowByBody(crowd, 51, q);
+    expect(many.tooMany, isTrue);
+    expect(many.mails, isEmpty);
+    final few = narrowByBody(
+      [at('안내', null, body: '견적을 보냅니다'), at('공지', null, body: '다른 내용')],
+      2,
+      q,
+    );
+    expect(few.tooMany, isFalse);
+    expect([for (final m in few.mails) m.subject], ['안내']);
+  });
 }

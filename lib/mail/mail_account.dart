@@ -9,6 +9,7 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'mail.dart';
+import 'search.dart';
 
 /// Mail services the app can read over IMAP. Naver takes an app password,
 /// which needs two-step login turned on; Gmail and Outlook take OAuth.
@@ -395,6 +396,27 @@ class MailAccount {
   Future<void> markSeen(int uid) => _inInbox(
     (client, _) => client.uidMarkSeen(MessageSequence.fromId(uid, isUid: true)),
   );
+
+  /// The inbox mails that fit [q]. The server narrows by sender, dates and
+  /// subject; a keyword it can't find in a subject is looked for in the text
+  /// of what's left, since Naver can't search a Korean body.
+  Future<({List<Mail> mails, bool tooMany})> search(
+    MailQuery q, {
+    DateTime? now,
+  }) => _inInbox((client, _) async {
+    final at = now ?? DateTime.now();
+    String criteria(bool withKeywords) {
+      final c = q.toSearch(at, withKeywords: withKeywords).toString();
+      return c.trim().isEmpty ? 'ALL' : c;
+    }
+
+    final first = await _newest(client, criteria(true), searchShown);
+    if (first.mails.isNotEmpty || q.keywords.isEmpty) {
+      return (mails: first.mails, tooMany: false);
+    }
+    final pool = await _newest(client, criteria(false), searchCandidates);
+    return narrowByBody(pool.mails, pool.total, q);
+  });
 
   /// Starred inbox mails (\\Flagged: Gmail's star, Naver's 중요 메일), like
   /// [fetchUnread].
