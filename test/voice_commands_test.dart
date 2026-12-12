@@ -40,15 +40,8 @@ void main() {
 
   final naver = MailAccount('minji', 'pw');
   final gmail = MailAccount.google('minji@gmail.com', 'token');
-  Mail mail(String s, MailAccount a, int day) => Mail(
-    '보낸이',
-    s,
-    '',
-    '',
-    '',
-    account: a,
-    date: DateTime(2026, 11, day, 9),
-  );
+  Mail mail(String s, MailAccount a, int day) =>
+      Mail('보낸이', s, '', '', '', account: a, date: DateTime(2026, 11, day, 9));
 
   test('pickMails keeps the numbers Gemma chose that exist, once each', () {
     final n1 = mail('n1', naver, 6);

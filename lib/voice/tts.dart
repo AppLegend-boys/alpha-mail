@@ -323,6 +323,107 @@ Iterable<String> speechSentences(String text, {int max = 200}) sync* {
   }
 }
 
+/// English words a title often has, as the phone's voice should say them.
+const _titleWords = {
+  'issue': '이슈',
+  'pr': '피알',
+  'bug': '버그',
+  'merge': '머지',
+  'merged': '머지',
+  'build': '빌드',
+  'test': '테스트',
+  'release': '릴리스',
+  'commit': '커밋',
+  'deploy': '배포',
+  'update': '업데이트',
+  'error': '에러',
+  'alert': '알림',
+  'invoice': '청구서',
+  'order': '주문',
+  'security': '보안',
+  'newsletter': '뉴스레터',
+  'welcome': '환영',
+  'code': '코드',
+};
+
+/// Services whose mail the voice would spell out letter by letter.
+const _senderNames = {
+  'github': '깃허브',
+  'google': '구글',
+  'slack': '슬랙',
+  'notion': '노션',
+  'naver': '네이버',
+  'kakao': '카카오',
+  'linkedin': '링크드인',
+  'apple': '애플',
+  'amazon': '아마존',
+  'microsoft': '마이크로소프트',
+  'figma': '피그마',
+  'atlassian': '아틀라시안',
+  'jira': '지라',
+};
+
+/// A mail title as read aloud, without its Re:/Fwd: lead (see
+/// [spokenIntro]). Words in [_titleWords] become Korean; other English
+/// words and tags like [App-Legend/POPOL-ing], which the voice would spell
+/// out, are dropped.
+String spokenTitle(String subject) {
+  final body = _withoutLead(subject)
+      .replaceAllMapped(RegExp(r'#(\d+)'), (m) => '${m[1]}번')
+      .replaceAllMapped(
+        RegExp(r'[A-Za-z][A-Za-z0-9_\-/.]*'),
+        (m) => _titleWords[m[0]!.toLowerCase()] ?? '',
+      )
+      .replaceAll(RegExp(r'[()\[\]{}·|]'), ' ')
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
+  return RegExp(r'[가-힣0-9]').hasMatch(body) ? body : '제목은 영어예요';
+}
+
+final _lead = RegExp(r'^\s*(re|fwd?|회신|전달)\s*:\s*', caseSensitive: false);
+
+String _withoutLead(String subject) {
+  for (
+    var m = _lead.firstMatch(subject);
+    m != null;
+    m = _lead.firstMatch(subject)
+  ) {
+    subject = subject.substring(m.end);
+  }
+  return subject;
+}
+
+/// "깃허브 봇이 보냈어요. 수동 테스트 설치 안내 이슈 57번." [streak] is how
+/// many mails just before this one came from the same sender; it changes
+/// the wording so a run of them doesn't repeat itself.
+String spokenIntro(String from, String subject, {int streak = 0}) {
+  final name = spokenSender(from);
+  final last = name.runes.last;
+  // A syllable with a final consonant takes 이, otherwise 가.
+  final g = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 == 0
+      ? '가'
+      : '이';
+  final lead = _lead.firstMatch(subject)?[1]?.toLowerCase();
+  final what = lead == null
+      ? ['보냈어요', '보냈네요', '보냈습니다', '보냈어요'][streak.clamp(0, 3)]
+      : lead.startsWith('f') || lead == '전달'
+      ? '보낸 전달 메일이에요'
+      : '보낸 답장이에요';
+  final also = ['', '이번에도 ', '또 ', '계속 '][streak.clamp(0, 3)];
+  return '$also$name$g $what.\n${spokenTitle(subject)}.';
+}
+
+/// A sender as read aloud: a known service by its Korean name, "봇" added
+/// to a bot, and any other bot as "자동 발송". People's names stay as is.
+String spokenSender(String from) {
+  final lower = from.toLowerCase();
+  final bot = lower.contains('[bot]') || RegExp(r'no-?reply').hasMatch(lower);
+  for (final e in _senderNames.entries) {
+    if (lower.contains(e.key)) return bot ? '${e.value} 봇' : e.value;
+  }
+  return bot ? '자동 발송' : from;
+}
+
 /// A mail body as read aloud: without the quoted mail it answers, the
 /// signature and a newsletter's 수신거부 footer. Falls back to the whole
 /// body if that would leave nothing.

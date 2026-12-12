@@ -11,6 +11,7 @@ import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
+import '../voice/commands.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
 import 'compose.dart';
@@ -354,8 +355,31 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } else if (isYesCommand(said)) {
       _openBriefing();
+    } else if (_speech.heard.trim().isNotEmpty &&
+        !_judging &&
+        _speech.heard.trim() != _judged) {
+      // Not a plain answer: Gemma guesses what a mis-heard sentence meant.
+      final heard = _speech.heard.trim();
+      _judged = heard; // This runs on every update; ask once per sentence.
+      _judging = true;
+      judgeSaid(heard, reading: false).then((a) {
+        _judging = false;
+        if (!mounted || !_speech.listening || _opening) return;
+        if (a == IntentAction.read) {
+          _openBriefing();
+        } else if (a == IntentAction.later || a == IntentAction.stop) {
+          _opening = true;
+          _speech.toggleListening().whenComplete(() {
+            _opening = false;
+            Reader.instance.speak('알겠어요. 필요하면 다시 불러 주세요.');
+          });
+        }
+      });
     }
   }
+
+  bool _judging = false;
+  String _judged = '';
 
   /// The mic: asks aloud whether to read the unread mail, then listens for
   /// the answer. Tapping again stops either step.

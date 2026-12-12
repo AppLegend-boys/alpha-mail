@@ -161,6 +161,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// Bumped by every new step, pause and reset, so an older step still
   /// waiting on speech or the network stops there.
   int _run = 0;
+  String? _lastFrom;
+  int _streak = 0;
 
   /// Gives up listening after a stretch of silence.
   Timer? _silence;
@@ -347,6 +349,9 @@ class _VoiceHomeState extends State<VoiceHome> {
         case Quick.next:
           _reader.stop();
           _next();
+        case Quick.previous:
+          _reader.stop();
+          _previous();
         case _:
           // Talking over the mail without the model: nothing to judge it.
           if (_gemma) _think(said, reading: true);
@@ -409,6 +414,18 @@ class _VoiceHomeState extends State<VoiceHome> {
         });
       case IntentAction.reply:
         if (reading) _startReply(content: intent!.content);
+      case IntentAction.stop:
+        if (reading) _quit();
+      case IntentAction.next:
+        if (reading) {
+          _reader.stop();
+          _next();
+        }
+      case IntentAction.previous:
+        if (reading) {
+          _reader.stop();
+          _previous();
+        }
       case IntentAction.none || null:
         if (!reading) _missed(heard: true);
     }
@@ -467,6 +484,13 @@ class _VoiceHomeState extends State<VoiceHome> {
     reading ? _readMail() : _listen(run);
   }
 
+  /// How many mails in a row came from this sender changes the wording.
+  String _intro(Mail mail, bool next) {
+    _streak = next && _lastFrom == mail.from ? _streak + 1 : 0;
+    _lastFrom = mail.from;
+    return spokenIntro(mail.from, mail.subject, streak: _streak);
+  }
+
   /// Reads who and what, then the summary once it's written (the whole
   /// body when the summary model isn't downloaded or fails).
   Future<void> _readMail({bool next = false}) async {
@@ -501,7 +525,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!mounted || run != _run) return;
     final problem = await _reader.speak(
       // Not "다음 메일": the mic listening for "다음" would hear it.
-      '${next ? '이어서 읽을게요.\n' : ''}${mail.from}.\n${mail.subject}.',
+      '${next ? '이어서 읽을게요.\n' : ''}${_intro(mail, next)}',
       then: rest,
     );
     if (!mounted || run != _run || problem == Reader.cut) return;
@@ -526,6 +550,12 @@ class _VoiceHomeState extends State<VoiceHome> {
       return;
     }
     _index++;
+    _readMail(next: true);
+  }
+
+  /// The mail before this one, or this one again from the start.
+  void _previous() {
+    if (_index > 0) _index--;
     _readMail(next: true);
   }
 

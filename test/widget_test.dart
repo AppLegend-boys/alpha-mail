@@ -39,7 +39,9 @@ void main() {
   });
 
   test('AppSettings keeps the read voice', () {
-    final json = jsonDecode(jsonEncode(const AppSettings(readVoice: 7).toJson()));
+    final json = jsonDecode(
+      jsonEncode(const AppSettings(readVoice: 7).toJson()),
+    );
     expect(AppSettings.fromJson(json as Map<String, dynamic>).readVoice, 7);
     expect(AppSettings.fromJson({}).readVoice, 0);
   });
