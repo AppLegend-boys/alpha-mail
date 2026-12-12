@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 
 import 'screens.dart';
@@ -129,6 +130,10 @@ class _AlphaMailAppState extends State<AlphaMailApp> {
     title: 'Alpha Mail',
     debugShowCheckedModeBanner: false,
     theme: _theme(),
+    // Korean only: without these the long-press copy/paste menu is English.
+    locale: const Locale('ko'),
+    supportedLocales: const [Locale('ko')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     home: Stack(
       children: [
         const HomeScreen(),

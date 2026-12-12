@@ -538,6 +538,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   children: [
                     Expanded(
                       child: TextField(
+                        contextMenuBuilder: appContextMenu,
                         controller: _to,
                         style: text,
                         keyboardType: TextInputType.emailAddress,
@@ -607,6 +608,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
               (
                 '제목',
                 TextField(
+                  contextMenuBuilder: appContextMenu,
                   controller: _subject,
                   style: text,
                   onChanged: _edited,
@@ -638,6 +640,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: TextField(
+                contextMenuBuilder: appContextMenu,
                 controller: _body,
                 minLines: 8,
                 maxLines: null,
