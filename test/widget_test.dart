@@ -1,16 +1,87 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:alpha_mail/voice/model_downloads.dart';
 import 'package:alpha_mail/voice/speech.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/compose.dart';
 import 'package:alpha_mail/screens/help.dart';
 import 'package:alpha_mail/screens/mail_view.dart';
+import 'package:alpha_mail/screens/settings.dart';
 import 'package:alpha_mail/screens/voice_home.dart';
 import 'package:alpha_mail/voice/tts.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('V-01 offers the read model download instead of a snackbar', (
+    tester,
+  ) async {
+    ModelDownloads.current = ModelDownloads(onDone: (_) async {});
+    addTearDown(() => ModelDownloads.current = null);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showProblem(context, Reader.noModel),
+              child: const Text('read'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('read'));
+    await tester.pumpAndSettle();
+    expect(find.text('읽기 목소리 모델을 내려받을까요?'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  test('AppSettings keeps the read voice', () {
+    final json = jsonDecode(jsonEncode(const AppSettings(readVoice: 7).toJson()));
+    expect(AppSettings.fromJson(json as Map<String, dynamic>).readVoice, 7);
+    expect(AppSettings.fromJson({}).readVoice, 0);
+  });
+
+  test('speechSentences cuts at sentence ends and drops empty ones', () {
+    expect(speechSentences('안녕하세요. 회의는 3시예요!\n\n내일 봬요?'), [
+      '안녕하세요.',
+      '회의는 3시예요!',
+      '내일 봬요?',
+    ]);
+    expect(speechSentences(speakable('🙂 https://a.b/c 🙂')), ['링크']);
+    expect(speechSentences(speakable('🙂 ━━━')), isEmpty);
+    expect(speechSentences(''), isEmpty);
+    // A long line without stops still comes out, within the engine cap.
+    final long = speechSentences('가' * 2500).toList();
+    expect(long.join(), '가' * 2500);
+    expect(long.every((s) => s.length <= 200), isTrue);
+    // A long run without stops is cut near 200 chars at a space or comma,
+    // so the first sound and a 그만 never wait on a huge sentence.
+    final words = List.filled(120, '회의는').join(' ');
+    final cut = speechSentences(words).toList();
+    expect(cut.length, greaterThan(1));
+    expect(cut.every((s) => s.length <= 200), isTrue);
+    expect(cut.join(' '), words);
+    // Decimals and versions are not sentence ends.
+    expect(speechSentences('3.5% 올랐어요. v1.2 나왔어요.'), [
+      '3.5% 올랐어요.',
+      'v1.2 나왔어요.',
+    ]);
+  });
+
+  test('자동 실행 asks once a day, only with a device picked', () {
+    final morning = DateTime(2026, 11, 11, 8);
+    const on = AppSettings(autoRun: true, autoDevice: 'AA:BB');
+    expect(on.autoRunDue(morning), isTrue);
+    final ran = on.copyWith(autoRanOn: AppSettings.dayKey(morning));
+    expect(ran.autoRunDue(DateTime(2026, 11, 11, 23)), isFalse);
+    expect(ran.autoRunDue(DateTime(2026, 11, 12, 7)), isTrue);
+    expect(const AppSettings(autoRun: true).autoRunDue(morning), isFalse);
+    expect(on.copyWith(autoRun: false).autoRunDue(morning), isFalse);
+  });
+
   test('pcm16ToFloat32 decodes little-endian samples to [-1, 1)', () {
     // 0, +1, -1, max, min as little-endian int16 pairs.
     final bytes = Uint8List.fromList([

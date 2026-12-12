@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../voice/model_downloads.dart';
 import '../widgets.dart';
 import 'connect.dart';
+import 'voice_settings.dart';
 
 /// One error code: what went wrong, the steps that fix it, and pages
 /// those steps need.
@@ -79,15 +81,19 @@ final Map<String, Problem> problems = {
     ],
   ),
   'V-01': (
-    title: '한국어 오프라인 음성 없음',
+    title: '읽기 목소리 모델 없음',
     cause:
-        '메일 내용이 밖으로 나가지 않도록 기기 안에 받아 둔 음성만 써요. '
-        '이 휴대폰에는 한국어 음성이 아직 없어요.',
+        '메일 내용이 밖으로 나가지 않도록 휴대폰 안에서 목소리를 만들어요. '
+        '그 목소리 모델이 아직 없어요.',
+    steps: ['설정 > 음성 설정 > 읽어 주는 목소리에서 내려받기를 눌러요.', '다 받으면 바로 읽어 드려요.'],
+    links: [],
+  ),
+  'V-02': (
+    title: '읽기 목소리를 불러오지 못함',
+    cause: '받아 둔 목소리 파일이 손상됐거나, 휴대폰 메모리가 모자라요.',
     steps: [
-      '안드로이드: 설정에서 "텍스트 음성 변환"을 검색해 열고, '
-          '기본 엔진의 설정 → 음성 데이터 설치 → 한국어를 내려받아요.',
-      '아이폰: 설정 > 손쉬운 사용 > 읽기 및 말하기 > 음성 > 한국어에서 목소리를 내려받아요.',
-      '다 받으면 앱을 껐다 켜 주세요.',
+      '다른 앱을 닫고 다시 읽어 보세요.',
+      '그래도 안 되면 설정 > 음성 설정 > 읽어 주는 목소리에서 삭제한 뒤 다시 내려받아요.',
     ],
     links: [],
   ),
@@ -107,6 +113,12 @@ String withoutCode(String message) => message.replaceAll(_code, '');
 /// Shows [message], with 자세히 to open what its code means.
 void showProblem(BuildContext context, String message) {
   final code = problemCode(message);
+  // No read voice yet: offer it right where reading was blocked.
+  final downloads = ModelDownloads.current;
+  if (code == 'V-01' && downloads != null) {
+    requestReadDownload(context, downloads);
+    return;
+  }
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(message),

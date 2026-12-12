@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../mail/summary.dart';
 import '../voice/tts.dart';
@@ -101,10 +102,13 @@ class _BriefingScreenState extends State<BriefingScreen>
         );
   }
 
+  void _rebuild() => setState(() {});
+
   @override
   void initState() {
     super.initState();
     _reader.speaking.addListener(_syncWave);
+    ModelDownloads.current?.addListener(_rebuild);
     markRead(widget.mails[_index], widget.onRead);
     _load(_index);
     if (widget.autoRead) {
@@ -116,6 +120,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   @override
   void dispose() {
     _reader.speaking.removeListener(_syncWave);
+    ModelDownloads.current?.removeListener(_rebuild);
     _unhear();
     _reader.stop();
     _wave.dispose();
@@ -238,6 +243,8 @@ class _BriefingScreenState extends State<BriefingScreen>
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final mail = _loaded[_index] ?? widget.mails[_index];
+    // No voice to read with until it lands.
+    final installing = ModelDownloads.current?.readInstalling;
     return AppPage(
       trail: [...widget.from, '메일 내용'],
       children: [
@@ -318,11 +325,11 @@ class _BriefingScreenState extends State<BriefingScreen>
                       Expanded(
                         child: FilledButton.icon(
                           // Reads the whole body anyway while there's no summary.
-                          onPressed: summaryReady
+                          onPressed: summaryReady && installing == null
                               ? () => _listen(whole: false)
                               : null,
                           icon: const Icon(Icons.play_arrow_rounded),
-                          label: const Text('요약 듣기'),
+                          label: Text(installing ?? '요약 듣기'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -340,7 +347,9 @@ class _BriefingScreenState extends State<BriefingScreen>
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          onPressed: () => _listen(whole: true),
+                          onPressed: installing == null
+                              ? () => _listen(whole: true)
+                              : null,
                           icon: const Icon(Icons.play_arrow_rounded),
                           label: Text(
                             mail.length.isEmpty

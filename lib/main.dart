@@ -11,6 +11,10 @@ void main() {
     yield LicenseEntryWithLineBreaks([
       'Gowun Batang',
     ], await rootBundle.loadString('assets/fonts/OFL.txt'));
+    // OpenRAIL-M asks to pass the license and its use restrictions on.
+    yield LicenseEntryWithLineBreaks([
+      'Supertonic 3',
+    ], await rootBundle.loadString('assets/licenses/supertonic-LICENSE.txt'));
   });
   // enough_mail prints an error for each EUC-KR header and body it can't
   // read; koreanHeader and koreanText in mail_account.dart read those.
