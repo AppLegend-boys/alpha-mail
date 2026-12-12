@@ -6,7 +6,21 @@ import 'package:flutter/services.dart';
 
 import 'screens.dart';
 
+/// flutter_gemma prints every prompt and answer, which would leave mail text
+/// in the phone's log. The engine's own log is turned down in MainActivity.
+DebugPrintCallback withoutGemma(
+  DebugPrintCallback out, [
+  StackTrace Function() stack = _here,
+]) => (message, {wrapWidth}) {
+  if (!stack().toString().contains('package:flutter_gemma/')) {
+    out(message, wrapWidth: wrapWidth);
+  }
+};
+
+StackTrace _here() => StackTrace.current;
+
 void main() {
+  debugPrint = withoutGemma(debugPrint);
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Gowun Batang',

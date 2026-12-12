@@ -19,6 +19,8 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.LogSeverity
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -33,6 +35,8 @@ class MainActivity : FlutterActivity() {
     // and a ping when a headset or car audio connects or disconnects.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The summary engine logs each prompt, mail text included, below ERROR.
+        Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "alphamail/bluetooth").setMethodCallHandler { call, result ->
             when (call.method) {
