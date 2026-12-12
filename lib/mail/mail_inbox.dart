@@ -36,7 +36,9 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   /// answer in 15 seconds is named in `failed`; the others still count.
   Future<SearchResult> search(MailQuery q) async {
     final failed = <String>[];
-    Future<({List<Mail> mails, bool tooMany})?> one(MailAccount a) async {
+    Future<({List<Mail> mails, int total, bool tooMany})?> one(
+      MailAccount a,
+    ) async {
       try {
         return await a.search(q).timeout(const Duration(seconds: 15));
       } catch (e) {
@@ -49,6 +51,8 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     final found = [for (final r in await Future.wait(accounts.map(one))) ?r];
     return (
       mails: mergeFound([for (final r in found) r.mails]),
+      // An account that was too crowded to read has no count to add.
+      total: found.fold(0, (n, r) => r.tooMany ? n : n + r.total),
       tooMany: found.any((r) => r.tooMany),
       failed: failed,
     );

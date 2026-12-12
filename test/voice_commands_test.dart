@@ -83,13 +83,14 @@ void main() {
       expect(i.action, IntentAction.search);
       expect(i.query!.from, '김민지');
       expect(i.query!.aroundDaysAgo, 30);
-      // No usable condition: nothing to ask the server, so it counts as none.
-      expect(parseIntent('{"action":"search"}')!.action, IntentAction.none);
+      // No usable condition: nothing to ask the server, so it asks the user
+      // what to look for (a search with no query).
+      final empty = parseIntent('{"action":"search"}')!;
+      expect(empty.action, IntentAction.search);
+      expect(empty.query, isNull);
       expect(
-        parseIntent(
-          '{"action":"search","from":" ","aroundDaysAgo":-1}',
-        )!.action,
-        IntentAction.none,
+        parseIntent('{"action":"search","from":" ","aroundDaysAgo":-1}')!.query,
+        isNull,
       );
     },
   );

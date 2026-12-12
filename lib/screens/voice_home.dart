@@ -239,6 +239,27 @@ class _VoiceHomeState extends State<VoiceHome> {
   }
 
   /// The big mic: asks whether to read the unread mail, then listens.
+  /// No unread mail: with Gemma there is still a search to ask for.
+  Future<void> _noUnread(int run) async {
+    _gemma = await Summarizer.instance.installed;
+    if (!mounted || run != _run) return;
+    const none = '안 읽은 메일이 없어요.';
+    if (!_gemma) {
+      _reader.speak(none);
+      return;
+    }
+    const text = '$none 찾을 메일이 있으면 말씀해 주세요.';
+    setState(() {
+      _paused = false;
+      _step = VoiceStep.asking;
+      _lines.clear();
+      _say(text);
+    });
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    _listen(run);
+  }
+
   Future<void> _ask() async {
     final run = ++_run;
     if (widget.inbox.mails.isEmpty) {
@@ -250,11 +271,11 @@ class _VoiceHomeState extends State<VoiceHome> {
         });
         _reader.speak('메일을 불러오지 못했어요.');
       } else {
-        _reader.speak(
-          widget.inbox.loading
-              ? '메일을 불러오는 중이에요. 잠시 뒤에 다시 불러 주세요.'
-              : '안 읽은 메일이 없어요.',
-        );
+        if (widget.inbox.loading) {
+          _reader.speak('메일을 불러오는 중이에요. 잠시 뒤에 다시 불러 주세요.');
+        } else {
+          _noUnread(run);
+        }
       }
       return;
     }
@@ -438,10 +459,26 @@ class _VoiceHomeState extends State<VoiceHome> {
           _previous();
         }
       case IntentAction.search:
-        _search(intent!.query!);
+        final q = intent!.query;
+        q == null ? _askWhat() : _search(q);
       case IntentAction.none || null:
         if (!reading) _missed(heard: true);
     }
+  }
+
+  /// Gemma heard a search but no condition in it: asks what to look for.
+  Future<void> _askWhat() async {
+    final run = ++_run;
+    _reader.stop();
+    await _stopMic();
+    const text = '어떤 메일을 찾을까요? 보낸 사람이나 시기, 낱말을 말씀해 주세요.';
+    setState(() {
+      _step = VoiceStep.asking;
+      _say(text);
+    });
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    _listen(run);
   }
 
   /// Looks for the mail [q] describes on every account, says what it found
@@ -458,15 +495,10 @@ class _VoiceHomeState extends State<VoiceHome> {
     await _reader.speak('찾는 중이에요.');
     final r = await searching;
     if (!mounted || run != _run) return;
-    final failed = r.failed.isNotEmpty ? '메일을 찾지 못했어요. (S-01)' : null;
-    final text = r.mails.isNotEmpty
-        ? '${r.mails.length}건 찾았어요. 읽어 드릴까요?'
-        : r.tooMany
-        ? '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.'
-        : failed ?? '${q.describe()}은 없었어요.';
+    final text = searchReply(r, q);
     _found = r.mails.isEmpty ? null : r.mails;
     setState(() => _say(text));
-    if (failed != null) showProblem(context, failed);
+    if (r.failed.isNotEmpty) showProblem(context, '메일을 찾지 못했어요. (S-01)');
     await _reader.speak(text);
     if (!mounted || run != _run) return;
     _listen(run);

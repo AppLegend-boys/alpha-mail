@@ -123,7 +123,13 @@ class _Raw extends SearchTerm {
 }
 
 /// What a search over the linked accounts found.
-typedef SearchResult = ({List<Mail> mails, bool tooMany, List<String> failed});
+/// [total] is how many matched (the mails may be fewer than that).
+typedef SearchResult = ({
+  List<Mail> mails,
+  int total,
+  bool tooMany,
+  List<String> failed,
+});
 
 /// How many mails a search shows, and how many candidates the app will read
 /// through for a word the server can't find in a Korean body.
@@ -150,3 +156,19 @@ List<Mail> mergeFound(List<List<Mail>> perAccount, {int limit = searchShown}) =>
 }) => total > searchCandidates
     ? (mails: <Mail>[], tooMany: true)
     : (mails: candidates.where(q.matches).take(limit).toList(), tooMany: false);
+
+/// What to say about [r], the search for [q]: how many were found (the true
+/// number, not just those shown), what was left out, and, when nothing was
+/// found, what was looked for so a misheard name is noticed.
+String searchReply(SearchResult r, MailQuery q) {
+  final failed = r.failed.isEmpty ? '' : ' 한 계정은 확인하지 못했어요.';
+  if (r.mails.isEmpty) {
+    return r.tooMany
+        ? '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.'
+        : '${q.describe()}은 없었어요.$failed';
+  }
+  final n = r.mails.length;
+  final count = r.total > n ? '${r.total}건 중 최근 $n건을' : '$n건';
+  final crowd = r.tooMany ? ' 일부 계정은 후보가 너무 많아 빠졌어요.' : '';
+  return '$count 찾았어요.$crowd$failed 읽어 드릴까요?';
+}

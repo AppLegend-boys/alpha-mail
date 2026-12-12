@@ -126,4 +126,49 @@ void main() {
     expect(few.tooMany, isFalse);
     expect([for (final m in few.mails) m.subject], ['안내']);
   });
+
+  SearchResult found({
+    List<Mail> mails = const [],
+    int? total,
+    bool tooMany = false,
+    List<String> failed = const [],
+  }) => (
+    mails: mails,
+    total: total ?? mails.length,
+    tooMany: tooMany,
+    failed: failed,
+  );
+
+  test('searchReply says the true count and what was left out', () {
+    const q = MailQuery(from: '김민지');
+    final three = [at('a', null), at('b', null), at('c', null)];
+    expect(searchReply(found(mails: three), q), '3건 찾았어요. 읽어 드릴까요?');
+    // 87 matched but ten are shown: don't call it ten found.
+    expect(
+      searchReply(found(mails: three, total: 87), q),
+      '87건 중 최근 3건을 찾았어요. 읽어 드릴까요?',
+    );
+    expect(
+      searchReply(found(mails: three, tooMany: true), q),
+      '3건 찾았어요. 일부 계정은 후보가 너무 많아 빠졌어요. 읽어 드릴까요?',
+    );
+    expect(
+      searchReply(found(mails: three, failed: ['a@naver.com']), q),
+      '3건 찾았어요. 한 계정은 확인하지 못했어요. 읽어 드릴까요?',
+    );
+  });
+
+  test('searchReply names the search when nothing was found, even if a '
+      'server failed', () {
+    const q = MailQuery(from: '김민지', aroundDaysAgo: 30);
+    expect(searchReply(found(), q), '김민지 님이 보낸 30일 전쯤의 메일은 없었어요.');
+    expect(
+      searchReply(found(failed: ['a@naver.com']), q),
+      '김민지 님이 보낸 30일 전쯤의 메일은 없었어요. 한 계정은 확인하지 못했어요.',
+    );
+    expect(
+      searchReply(found(tooMany: true), q),
+      '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.',
+    );
+  });
 }

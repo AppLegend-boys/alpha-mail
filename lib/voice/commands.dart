@@ -67,10 +67,9 @@ VoiceIntent? parseIntent(String output) {
     if (action == null) return null;
     if (action == IntentAction.search) {
       final query = MailQuery.fromJson(Map<String, dynamic>.from(json));
-      // Nothing to ask the server: the same as not understanding.
-      return query.isEmpty
-          ? const VoiceIntent(action: IntentAction.none)
-          : VoiceIntent(action: action, query: query);
+      // Nothing to ask the server: a search with no query, so the app asks
+      // what to look for.
+      return VoiceIntent(action: action, query: query.isEmpty ? null : query);
     }
     final mails = json['mails'];
     final content = json['content'];
