@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../mail/mail.dart';
+import '../mail/bundle.dart';
 import '../mail/mail_account.dart';
 import '../voice/speech.dart';
 import '../widgets.dart';
@@ -253,6 +254,19 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
       ? a.address
       : a.service.label;
 
+  /// Bundles the user opened.
+  final _unfolded = <String>{};
+
+  static String _bundleKey(List<Mail> unit) =>
+      '${unit.first.account!.address}/${unit.first.sender}';
+
+  List<List<Mail>> _units(List<Mail> mails) =>
+      widget.folder == MailFolder.unread || widget.folder == MailFolder.all
+      ? bundle(mails)
+      : [
+          for (final m in mails) [m],
+        ];
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -316,25 +330,46 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
             indent: 32,
             bottom: 0,
             children: [
-              for (final (i, mail) in mails.indexed)
-                MailTile(
-                  mail,
-                  read: _isRead(mail),
-                  showSource: _only == null && accounts.length > 1,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => BriefingScreen(
-                        from: [...widget.from, widget.folder.label],
-                        mails: mails,
-                        index: i,
-                        onRead: _onRead,
-                        autoRead: false,
-                        speech: widget.speech,
+              for (final unit in _units(mails)) ...[
+                if (unit.length > 1)
+                  BundleTile(
+                    unit,
+                    read: unit.every(_isRead),
+                    open: _unfolded.contains(_bundleKey(unit)),
+                    onTap: () => setState(() {
+                      final key = _bundleKey(unit);
+                      if (!_unfolded.remove(key)) _unfolded.add(key);
+                    }),
+                  ),
+                for (final mail
+                    in unit.length == 1 || _unfolded.contains(_bundleKey(unit))
+                        ? unit
+                        : const <Mail>[])
+                  _Nested(
+                    nested: unit.length > 1,
+                    child: MailTile(
+                      mail,
+                      read: _isRead(mail),
+                      showSource: _only == null && accounts.length > 1,
+                      showMarks:
+                          widget.folder != MailFolder.sent &&
+                          widget.folder != MailFolder.starred,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => BriefingScreen(
+                            from: [...widget.from, widget.folder.label],
+                            mails: mails,
+                            index: mails.indexOf(mail),
+                            onRead: _onRead,
+                            autoRead: false,
+                            speech: widget.speech,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+              ],
             ],
           ),
         if (_loading && mails.isNotEmpty) ...[
@@ -383,6 +418,7 @@ class MailTile extends StatelessWidget {
     required this.read,
     required this.onTap,
     this.showSource = false,
+    this.showMarks = true,
   });
 
   final Mail mail;
@@ -391,6 +427,9 @@ class MailTile extends StatelessWidget {
 
   /// Prefix the time with the mail service, for lists mixing accounts.
   final bool showSource;
+
+  /// Off where every mail would carry the mark, or it means nothing.
+  final bool showMarks;
 
   static String _when(DateTime? date) {
     if (date == null) return '';
@@ -449,16 +488,34 @@ class MailTile extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          mail.from,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: read
-                                ? FontWeight.w500
-                                : FontWeight.w700,
-                            color: read ? colors.onSurfaceVariant : null,
-                          ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                mail.from,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: read
+                                      ? FontWeight.w500
+                                      : FontWeight.w700,
+                                  color: read ? colors.onSurfaceVariant : null,
+                                ),
+                              ),
+                            ),
+                            if (showMarks)
+                              ...switch (mailKind(mail)) {
+                                MailKind.important => [
+                                  const SizedBox(width: 6),
+                                  StatusChip('중요', colors.primary),
+                                ],
+                                MailKind.promo || MailKind.ad => [
+                                  const SizedBox(width: 6),
+                                  StatusChip('광고', colors.onSurfaceVariant),
+                                ],
+                                _ => const <Widget>[],
+                              },
+                          ],
                         ),
                       ),
                       // The badge stands for the service's name; example mails
@@ -515,6 +572,113 @@ class MailTile extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A sender's automated mails folded into one row; tapping it opens them.
+/// A mail inside an unfolded bundle: set in, with a line down its side.
+class _Nested extends StatelessWidget {
+  const _Nested({required this.nested, required this.child});
+
+  final bool nested;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => !nested
+      ? child
+      : Container(
+          margin: const EdgeInsets.only(left: 16),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+                width: 2,
+              ),
+            ),
+          ),
+          child: child,
+        );
+}
+
+class BundleTile extends StatelessWidget {
+  const BundleTile(
+    this.mails, {
+    super.key,
+    required this.read,
+    required this.open,
+    required this.onTap,
+  });
+
+  final List<Mail> mails;
+  final bool read;
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final grey = read ? colors.onSurfaceVariant : null;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 10, 16, 10),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 32,
+              child: Center(
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: read ? Colors.transparent : colors.primary,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          bundleName(mails),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: read
+                                ? FontWeight.w500
+                                : FontWeight.w700,
+                            color: grey,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      StatusChip('묶음 ${mails.length}건', colors.primary),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${mails.first.subject} 외 ${mails.length - 1}건',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, color: grey),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              open ? Icons.expand_less : Icons.expand_more,
+              color: colors.onSurfaceVariant,
+              semanticLabel: open ? '접기' : '펼치기',
             ),
           ],
         ),

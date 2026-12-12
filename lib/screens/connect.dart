@@ -276,6 +276,7 @@ class _ConnectFormState extends State<_ConnectForm> {
                 field(
                   '아이디',
                   TextField(
+                    contextMenuBuilder: appContextMenu,
                     controller: _id,
                     enabled: !_busy,
                     autofillHints: const [AutofillHints.username],
@@ -289,6 +290,7 @@ class _ConnectFormState extends State<_ConnectForm> {
                 field(
                   '앱 비밀번호',
                   TextField(
+                    contextMenuBuilder: appContextMenu,
                     controller: _password,
                     enabled: !_busy,
                     obscureText: _hidden,

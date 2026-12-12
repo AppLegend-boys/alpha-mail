@@ -111,6 +111,15 @@ class MailAccount {
   /// a new refresh token on each use, so this can change ([onRenewed]).
   String secret;
 
+  /// Lower-case addresses the user has recently written to; not saved.
+  Set<String> sentTo = const {};
+
+  /// Inbox UIDs the on-device model judged important; not saved.
+  Set<int> aiImportant = {};
+
+  /// Inbox UIDs the model judged advertising; not saved.
+  Set<int> aiAds = {};
+
   /// Called after [secret] changes, to save the new one.
   static void Function()? onRenewed;
 
@@ -425,6 +434,12 @@ class MailAccount {
     return (mails: r.mails, total: r.mails.length, tooMany: r.tooMany);
   });
 
+  /// [markSeen] for several, over one connection.
+  Future<void> markSeenAll(List<int> uids) => _inInbox(
+    (client, _) =>
+        client.uidMarkSeen(MessageSequence.fromIds(uids, isUid: true)),
+  );
+
   /// Starred inbox mails (\\Flagged: Gmail's star, Naver's 중요 메일), like
   /// [fetchUnread].
   // shortcut: inbox only; Gmail stars in other labels are missed, search
@@ -457,6 +472,21 @@ class MailAccount {
     );
     return _forList(client, listed.messages, folder);
   });
+
+  /// Lower-case To and Cc of the newest 200 sent mails.
+  Future<Set<String>> fetchSentTo() =>
+      _inInbox(folder: MailFolder.sent, (client, box) async {
+        if (box.messagesExists == 0) return <String>{};
+        final sent = await client.fetchRecentMessages(
+          messageCount: 200,
+          criteria: '(UID ENVELOPE)',
+        );
+        return {
+          for (final m in sent.messages)
+            for (final to in [...?m.envelope?.to, ...?m.envelope?.cc])
+              to.email.toLowerCase(),
+        };
+      });
 
   /// [mail] whole, with the HTML and attachments a list leaves out.
   Future<Mail> fetchWhole(Mail mail) =>
@@ -632,6 +662,9 @@ class MailAccount {
       messageId: m.getHeaderValue('message-id')?.trim(),
       partial: preview != null,
       folder: folder,
+      sender: m.from?.firstOrNull?.email.toLowerCase() ?? '',
+      flagged: m.isFlagged,
+      bulk: m.getHeaderValue('list-unsubscribe') != null,
     );
   }
 

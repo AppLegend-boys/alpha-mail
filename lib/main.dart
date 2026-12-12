@@ -2,11 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 
 import 'screens.dart';
 
+/// flutter_gemma prints every prompt and answer, which would leave mail text
+/// in the phone's log. The engine's own log is turned down in MainActivity.
+DebugPrintCallback withoutGemma(
+  DebugPrintCallback out, [
+  StackTrace Function() stack = _here,
+]) => (message, {wrapWidth}) {
+  if (!stack().toString().contains('package:flutter_gemma/')) {
+    out(message, wrapWidth: wrapWidth);
+  }
+};
+
+StackTrace _here() => StackTrace.current;
+
 void main() {
+  debugPrint = withoutGemma(debugPrint);
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Gowun Batang',
@@ -131,6 +146,10 @@ class _AlphaMailAppState extends State<AlphaMailApp> {
     title: 'Alpha Mail',
     debugShowCheckedModeBanner: false,
     theme: _theme(),
+    // Korean only: without these the long-press copy/paste menu is English.
+    locale: const Locale('ko'),
+    supportedLocales: const [Locale('ko')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     home: Stack(
       children: [
         const HomeScreen(),
