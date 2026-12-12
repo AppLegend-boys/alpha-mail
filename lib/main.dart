@@ -23,6 +23,8 @@ void main() {
     () {
       // SystemChrome below talks to the platform, which needs the binding.
       WidgetsFlutterBinding.ensureInitialized();
+      // Every screen is laid out for portrait; landscape cuts off the mic.
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
       // Android: hide the system navigation bar (a swipe up shows it for a
       // moment); keep the status bar.
       if (defaultTargetPlatform == TargetPlatform.android) {
