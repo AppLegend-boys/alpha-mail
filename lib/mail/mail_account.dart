@@ -620,6 +620,7 @@ class MailAccount {
       // No AI drafts yet, so a reply starts empty.
       '',
       address: (sent ? from : m.replyTo?.firstOrNull ?? from)?.email ?? '',
+      senderAddress: from?.email ?? '',
       html: html == null ? null : _inlineImages(m, html),
       source: service.label,
       date: m.decodeDate(),

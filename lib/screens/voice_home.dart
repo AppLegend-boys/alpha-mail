@@ -719,6 +719,9 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (mail.account == null || mail.address.isEmpty) {
       return _sayThenNext('예시 메일에는 답장할 수 없어요.', run);
     }
+    if (!mail.repliesToSender) {
+      return _sayThenNext('받는 사람이 달라서 말로는 못 보내요. 작성 화면에서 확인해 주세요.', run);
+    }
     _replyTo = mail;
     _misses = 0;
     if (content != null) return _draft(content);

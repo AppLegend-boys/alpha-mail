@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:alpha_mail/voice/commands.dart';
 import 'package:alpha_mail/voice/model_downloads.dart';
 import 'package:alpha_mail/voice/speech.dart';
+import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/compose.dart';
 import 'package:alpha_mail/screens/help.dart';
@@ -37,6 +38,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('읽기 목소리 모델을 내려받을까요?'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  test('a spoken reply goes only to the sender', () {
+    Mail m(String a, String s) =>
+        Mail('a', 's', 'b', '', '', address: a, senderAddress: s);
+    expect(m('x@naver.com', 'X@Naver.com').repliesToSender, isTrue);
+    expect(m('reply@other.com', 'x@naver.com').repliesToSender, isFalse);
+    expect(m('', '').repliesToSender, isTrue);
   });
 
   test('AppSettings keeps the read voice', () {
