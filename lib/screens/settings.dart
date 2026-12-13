@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../bluetooth.dart';
 import '../mail/mail_account.dart';
+import '../mail/tone.dart';
 import '../widgets.dart';
 import 'help.dart';
 
@@ -234,6 +235,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (go == true) await Bluetooth.allowLaunch();
   }
 
+  static const _toneNames = {
+    'ask': '처음 쓸 때 물어봄',
+    'neat': '단정한 말투',
+    'past': '전에 보낸 메일 말투',
+  };
+
+  /// A pick drops the old note; '전에 보낸 메일 말투' makes a new one from the
+  /// first account's sent mail, or falls back to 단정한 말투.
+  Future<void> _pickTone() async {
+    final canPast = widget.accounts.isNotEmpty;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('답장 말투'),
+        children: [
+          for (final e in _toneNames.entries)
+            if (e.key != 'past' || canPast)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, e.key),
+                child: Text(e.value, style: const TextStyle(fontSize: 17)),
+              ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    String? note;
+    if (picked == 'past') {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('말투를 확인하고 있어요'),
+          duration: Duration(minutes: 1),
+        ),
+      );
+      note = await makeToneNote(widget.accounts.first);
+      messenger.hideCurrentSnackBar();
+      if (note == null) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
+        );
+      }
+    }
+    // Saved even when the screen was left meanwhile; only setState needs it.
+    final tone = picked == 'past' && note == null ? 'neat' : picked;
+    final next = AppSettings(
+      listSize: _settings.listSize,
+      checkMinutes: _settings.checkMinutes,
+      screenMode: _settings.screenMode,
+      autoRun: _settings.autoRun,
+      autoDevice: _settings.autoDevice,
+      autoDeviceName: _settings.autoDeviceName,
+      autoRanOn: _settings.autoRanOn,
+      readVoice: _settings.readVoice,
+      replyTone: tone,
+      replyToneNote: note,
+    );
+    if (mounted) setState(() => _settings = next);
+    widget.onChanged(next);
+  }
+
   void _open(Widget screen) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
@@ -284,6 +345,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (on) _explainClosedLaunch();
                 },
               ),
+            ),
+            MenuRow(
+              '답장 말투',
+              _toneNames[_settings.replyTone] ?? _toneNames['ask']!,
+              icon: Icons.edit_note_rounded,
+              onTap: _pickTone,
             ),
             MenuRow(
               '음성 설정',
