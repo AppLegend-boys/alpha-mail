@@ -410,6 +410,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (problem != null) {
       showProblem(context, problem);
     }
+    // A new session starts [heard] over, so the same sentence is new again.
+    _judged = '';
     await _speech.toggleListening();
   }
 

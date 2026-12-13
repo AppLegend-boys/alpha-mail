@@ -28,7 +28,9 @@ Quick? quickCommand(String said, {bool confirming = false}) {
   return null;
 }
 
-final _stop = RegExp(r'그만|멈춰');
+// Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
+// or "그만두기로" in it must not stop the reading.
+final _stop = RegExp(r'^(그만|멈춰)(해|해요|해줘|요|줘|읽어|읽어줘|읽어요)?[.!?]?$');
 RegExp _bare(String word) => RegExp('^$word(요|해|해줘|줘)?[.!?]?\$');
 
 /// What Gemma understood a sentence to ask for.
