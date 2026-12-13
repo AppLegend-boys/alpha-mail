@@ -33,10 +33,10 @@
 ## Review Focus
 
 - Gemma가 빈칸은 쓰고 질문은 안 씀(또는 질문만 있고 빈칸 없음) → 형식 불합격, 한 번 다시 쓰기 (Task 1 테스트).
-- 사용자 대답이 "몰라"·"나중에" 또는 두 번 무응답 → 빈칸을 남겨 초안을 작성 화면으로 (Task 4 수동 확인).
+- 사용자 대답이 "몰라"·"나중에" 또는 두 번 무응답 → 빈칸을 남겨 초안을 작성 화면으로 (Task 5 수동 확인).
 - 빈칸 대답에 `[`·`]`가 들어 있음(음성인식은 거의 안 내지만) → 넣기 전에 걷어냄 (Task 1 테스트).
 - 보낸 메일을 못 읽거나 말투 설명이 이메일·숫자를 품음 → 단정한 말투로 대신하고 알림 (Task 2 테스트).
-- 작성 화면에서 빈칸이 하나라도 남은 채 보내기 → 막힘, 평소 메일의 `[공지]`는 안 막힘 (Task 5 테스트와 수동 확인).
+- 작성 화면에서 빈칸이 하나라도 남은 채 보내기 → 막힘, 평소 메일의 `[공지]`는 안 막힘 (Task 4 테스트와 수동 확인).
 
 ---
 
@@ -92,7 +92,23 @@
 - [ ] **Step 2: 확인** — `flutter analyze`, `flutter test` PASS. 폰 확인(수동, 사용자): 설정에서 말투를 바꾸고 앱을 다시 열어도 유지되는지.
 - [ ] **Step 3: 커밋** — `git add lib/screens && git commit -m "Choose the reply tone in settings"`
 
-### Task 4: 말로 답장의 새 흐름 (말투 고르기, 빈칸 묻기)
+### Task 4: 작성 화면이 초안과 빈칸을 받고, 빈칸이 남으면 막기
+
+**Files:**
+- Modify: `lib/screens/compose.dart` (`ComposeScreen`에 `blanks`, 보내기 막기), `lib/screens/home.dart` (`onReplyDraft` 연결), `lib/mail/mail.dart` (`Mail`에 초안을 담은 사본을 만드는 도우미)
+- Test: `test/reply_draft_test.dart`
+
+**Interfaces:**
+- Produces (아래 Task 5가 부른다): `VoiceHome`의 새 인자 `final void Function(Mail mail, String draft, List<String> blanks) onReplyDraft`.
+- Produces: `Mail Mail.withDraft(String draft)` (같은 메일, `draft`만 바뀐 사본), `ComposeScreen(blanks: List<String> = const [])`, `bool openBlank(String body, List<String> blanks)` (본문에 `[라벨]` 문자열이 하나라도 그대로 남아 있으면 true).
+
+- [ ] **Step 1: 실패하는 테스트**: `openBlank('안녕하세요 [시간]까지', ['[시간]'])` → true, `openBlank('안녕하세요 세 시까지', ['[시간]'])` → false, `openBlank('[공지] 안내', [])` → false(평소 메일은 안 막힘). `Mail.withDraft('x').draft` → `'x'`, 나머지 필드(`from`, `address`, `account`, `uid`, `messageId` 등)는 그대로.
+- [ ] **Step 2: 실패 확인** — FAIL
+- [ ] **Step 3: 구현** — `home.dart`의 `VoiceHome`에 `onReplyDraft` 인자를 추가하고(아직 부르는 곳이 없으면 호출은 Task 5가 한다), `home.dart`에서 `onReplyDraft: (mail, draft, blanks) => _push(ComposeScreen(mail: mail.withDraft(draft), blanks: blanks, ...))`로 연결한다. 기존 `onReply`(Gemma 없을 때의 "답장할래")는 그대로 둔다. 작성 화면의 보내기 버튼(터치)과 말로 보내기(`_send`) 모두 `openBlank(_body.text, widget.blanks)`이면 막고 "빈칸 [시간]을 채워 주세요"라고 한 줄로 알린다.
+- [ ] **Step 4: 통과 확인** — `flutter test` 전체 PASS, `flutter analyze` 새 경고 없음. 폰 확인(수동, 사용자): 빈칸이 남은 초안이 작성 화면에 `[시간]`으로 보이는지, 남아 있으면 보내기가 막히는지, 채우면 보내지는지, 평소 새 메일의 `[공지]`는 안 막히는지.
+- [ ] **Step 5: 커밋** — `git add lib test && git commit -m "Open compose with a draft and hold sending while a blank is left"`
+
+### Task 5: 말로 답장의 새 흐름 (말투 고르기, 빈칸 묻기)
 
 **Files:**
 - Modify: `lib/screens/voice_home.dart` (`_draft`, `_readDraft`, `_sendReply`, `_startReply`, `_resume`, 상태 enum `VoiceStep`), `lib/screens/home.dart` (`VoiceHome`에 설정 읽기·저장 인자 전달)
@@ -100,7 +116,7 @@
 
 **Interfaces:**
 - Consumes: `parseReplyDraft`, `fillBlank`, `cleanAnswer`, `hasBlank`, `replyPrompt(..., tone:, previous:)`, `toneFor`, `makeToneNote`, `AppSettings.replyTone`·`replyToneNote` (`VoiceHome`이 설정을 받는 방법은 기존 위젯 인자를 따른다: 설정 읽기·저장 콜백을 `VoiceHome`에 인자로 추가).
-- Produces: `VoiceHome`이 작성 화면으로 넘길 때 `onReplyDraft(Mail mail, String draft, List<String> blanks)`를 부른다(Task 5가 받는다).
+- Consumes: Task 4가 만든 `VoiceHome.onReplyDraft(Mail mail, String draft, List<String> blanks)`를 작성 화면으로 넘길 때 부른다.
 
 - [ ] **Step 1: 말투 고르기** — `replyTone == 'ask'`이고 처음 초안을 쓰려 할 때: 보낸 메일이 없으면 묻지 않고 `neat`로 저장. 있으면 "단정한 말투로 할까요, 전에 보낸 메일 말투로 할까요?"라고 묻고 "1/첫 번째/단정", "2/두 번째/전에"로 알아듣는다. ②면 "말투를 확인하고 있어요"라고 하고 `makeToneNote`, null이면 `neat`로 저장하고 "보낸 메일에서 말투를 만들지 못해 단정한 말투로 할게요"라고 알린다. 선택은 저장한다. 두 번 못 알아들으면 `neat`로 간다.
 - [ ] **Step 2: 초안 받기** — `_draft`가 `replyPrompt(..., tone: toneFor(설정), previous: 이전 초안)`을 쓰고 결과를 `parseReplyDraft`로 가른다. `null`이거나 `draftProblem`이 걸리면 기존대로 한 번 더 쓴다(두 번 실패 시 기존 대체 동작 그대로).
@@ -108,19 +124,3 @@
 - [ ] **Step 4: 읽고 보내기** — 빈칸이 다 채워지면 기존 `_readDraft`로 읽고 "보낼까요?". `_sendReply` 맨 앞에 안전장치: `hasBlank(_draftText)`이면 보내지 않고 "빈칸이 남아 있어요. 채워 주세요"라고 하고 빈칸 질문으로 돌아간다. 고치기(`_draft(said, previous:)`)로 새 빈칸이 생긴 결과는 불합격 처리해 한 번 더 쓰고, 두 번 실패면 이전 초안을 읽어 준다.
 - [ ] **Step 5: 확인** — `flutter analyze`, `flutter test` 전체 PASS. 폰 확인(수동, 사용자): ① "내일 보낼게요" → 빈칸 질문 → 답 → 읽어 주고 → 보내 ② "괜찮아요"만(받은 메일에 3시 제안이 있을 때) → 사실을 되받아 쓰는지 ③ "몰라"로 답하면 작성 화면으로 가고 빈칸이 보이는지 ④ 처음 말투 묻기, 설정 변경 후 다시 묻지 않는지 ⑤ 초안 쓰는 시간.
 - [ ] **Step 6: 커밋** — `git add lib/screens && git commit -m "Ask each blank of a spoken reply, and the tone the first time"`
-
-### Task 5: 작성 화면이 초안과 빈칸을 받고, 빈칸이 남으면 막기
-
-**Files:**
-- Modify: `lib/screens/compose.dart` (`ComposeScreen`에 `blanks`, 보내기 막기), `lib/screens/home.dart` (`onReplyDraft` 연결), `lib/mail/mail.dart` (`Mail`에 초안을 담은 사본을 만드는 도우미)
-- Test: `test/reply_draft_test.dart`
-
-**Interfaces:**
-- Consumes: Task 4의 `onReplyDraft(Mail mail, String draft, List<String> blanks)`.
-- Produces: `Mail Mail.withDraft(String draft)` (같은 메일, `draft`만 바뀐 사본), `ComposeScreen(blanks: List<String> = const [])`, `bool openBlank(String body, List<String> blanks)` (본문에 `[라벨]` 문자열이 하나라도 그대로 남아 있으면 true).
-
-- [ ] **Step 1: 실패하는 테스트**: `openBlank('안녕하세요 [시간]까지', ['[시간]'])` → true, `openBlank('안녕하세요 세 시까지', ['[시간]'])` → false, `openBlank('[공지] 안내', [])` → false(평소 메일은 안 막힘). `Mail.withDraft('x').draft` → `'x'`, 나머지 필드(`from`, `address`, `account`, `uid`, `messageId` 등)는 그대로.
-- [ ] **Step 2: 실패 확인** — FAIL
-- [ ] **Step 3: 구현** — `home.dart`의 `VoiceHome(onReplyDraft: (mail, draft, blanks) => _push(ComposeScreen(mail: mail.withDraft(draft), blanks: blanks, ...)))`. 기존 `onReply`(Gemma 없을 때의 "답장할래")는 그대로 둔다. 작성 화면의 보내기 버튼(터치)과 말로 보내기(`_send`) 모두 `openBlank(_body.text, widget.blanks)`이면 막고 "빈칸 [시간]을 채워 주세요"라고 한 줄로 알린다.
-- [ ] **Step 4: 통과 확인** — `flutter test` 전체 PASS, `flutter analyze` 새 경고 없음. 폰 확인(수동, 사용자): 빈칸이 남은 초안이 작성 화면에 `[시간]`으로 보이는지, 남아 있으면 보내기가 막히는지, 채우면 보내지는지, 평소 새 메일의 `[공지]`는 안 막히는지.
-- [ ] **Step 5: 커밋** — `git add lib test && git commit -m "Open compose with a draft and hold sending while a blank is left"`
