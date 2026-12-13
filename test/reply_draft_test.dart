@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alpha_mail/mail/mail.dart';
+import 'package:alpha_mail/mail/tone.dart';
+import 'package:alpha_mail/screens/settings.dart';
 import 'package:alpha_mail/voice/commands.dart';
 import 'package:alpha_mail/voice/reply_draft.dart';
 
@@ -47,5 +51,48 @@ void main() {
     final q = replyPrompt(mail, '짧게',
         tone: 't', previous: const ReplyDraft(text: '이전 초안', blanks: []));
     expect(q, contains('이전 초안'));
+  });
+
+  test('a tone note must be one short line with no address, link or number', () {
+    expect(toneNoteProblem('짧고 단정한 ~드립니다 체, 인사는 안녕하세요로 시작'), isNull);
+    for (final bad in [
+      '',
+      'ㄱ' * 101,
+      'hong@naver.com으로 써요',
+      'https://x.com 말투',
+      '3시에 쓰는 말투',
+    ]) {
+      expect(toneNoteProblem(bad), isNotNull, reason: bad);
+    }
+    expect(toneNoteProblem('ㄱ' * 100), isNull);
+  });
+
+  test('the tone is the saved note only when "past" has one', () {
+    expect(toneFor(const AppSettings()), neatTone);
+    expect(
+        toneFor(const AppSettings(replyTone: 'past', replyToneNote: '짧고 단정함')),
+        '짧고 단정함');
+    expect(toneFor(const AppSettings(replyTone: 'past')), neatTone);
+    expect(toneFor(const AppSettings(replyTone: 'neat', replyToneNote: 'x')),
+        neatTone);
+  });
+
+  test('the tone settings round-trip and old files read as ask/null', () {
+    final s = AppSettings.fromJson(jsonDecode(jsonEncode(
+        const AppSettings(replyTone: 'past', replyToneNote: '단정함').toJson()))
+        as Map<String, dynamic>);
+    expect(s.replyTone, 'past');
+    expect(s.replyToneNote, '단정함');
+    final old = AppSettings.fromJson({'listSize': 10});
+    expect(old.replyTone, 'ask');
+    expect(old.replyToneNote, isNull);
+  });
+
+  test('the tone note prompt shows at most 3 mails of 300 characters', () {
+    final p = toneNotePrompt(['가' * 400, '나', '다', '라' * 50]);
+    expect(p, contains('내용·이름·숫자는 쓰지 마세요'));
+    expect(p, contains('가' * 300));
+    expect(p, isNot(contains('가' * 301)));
+    expect(p, isNot(contains('라')));
   });
 }

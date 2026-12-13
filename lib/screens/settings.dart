@@ -21,6 +21,8 @@ class AppSettings {
     this.autoDeviceName,
     this.autoRanOn,
     this.readVoice = 0,
+    this.replyTone = 'ask',
+    this.replyToneNote,
   });
 
   /// Mails per account in a mail list.
@@ -44,6 +46,12 @@ class AppSettings {
   /// 읽기 목소리: the Supertonic speaker id, an index into `readVoices`.
   final int readVoice;
 
+  /// 답장 말투: 'ask' (물어봄), 'neat' (단정한 말투) or 'past' (보낸 메일 말투).
+  final String replyTone;
+
+  /// One line about how the user writes, made from sent mail (lib/mail/tone.dart).
+  final String? replyToneNote;
+
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
       autoRun && autoDevice != null && autoRanOn != dayKey(now);
@@ -59,6 +67,8 @@ class AppSettings {
     String? autoDeviceName,
     String? autoRanOn,
     int? readVoice,
+    String? replyTone,
+    String? replyToneNote,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -68,6 +78,8 @@ class AppSettings {
     autoDeviceName: autoDeviceName ?? this.autoDeviceName,
     autoRanOn: autoRanOn ?? this.autoRanOn,
     readVoice: readVoice ?? this.readVoice,
+    replyTone: replyTone ?? this.replyTone,
+    replyToneNote: replyToneNote ?? this.replyToneNote,
   );
 
   static Future<File> get _file async =>
@@ -93,6 +105,8 @@ class AppSettings {
     autoDeviceName: json['autoDeviceName'] as String?,
     autoRanOn: json['autoRanOn'] as String?,
     readVoice: json['readVoice'] as int? ?? 0,
+    replyTone: json['replyTone'] as String? ?? 'ask',
+    replyToneNote: json['replyToneNote'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -104,6 +118,8 @@ class AppSettings {
     'autoDeviceName': autoDeviceName,
     'autoRanOn': autoRanOn,
     'readVoice': readVoice,
+    'replyTone': replyTone,
+    'replyToneNote': replyToneNote,
   };
 
   Future<void> save() async =>
