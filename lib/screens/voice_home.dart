@@ -980,6 +980,9 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// account, or falls back to 단정한 말투.
   Future<void> _setTone(String tone) async {
     final run = ++_run;
+    // The answer came with the mic on; what follows speaks, then toggles it.
+    await _stopMic();
+    if (!mounted || run != _run) return;
     String? note;
     if (tone == 'past') {
       const wait = '말투를 확인하고 있어요.';
@@ -987,7 +990,6 @@ class _VoiceHomeState extends State<VoiceHome> {
         _step = VoiceStep.drafting;
         _say(wait);
       });
-      await _stopMic();
       final making = makeToneNote(_replyTo!.account!);
       await _reader.speak(wait);
       note = await making;
