@@ -243,7 +243,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// A pick drops the old note; '전에 보낸 메일 말투' makes a new one from the
   /// first account's sent mail, or falls back to 단정한 말투.
+  bool _busy = false;
+
   Future<void> _pickTone() async {
+    if (_busy) return; // makeToneNote is running; its notice stays up
     final canPast = widget.accounts.isNotEmpty;
     final picked = await showDialog<String>(
       context: context,
@@ -262,6 +265,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (picked == null || !mounted) return;
     String? note;
     if (picked == 'past') {
+      _busy = true;
       final messenger = ScaffoldMessenger.of(context);
       messenger.showSnackBar(
         const SnackBar(
@@ -269,8 +273,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           duration: Duration(minutes: 1),
         ),
       );
-      note = await makeToneNote(widget.accounts.first);
-      messenger.hideCurrentSnackBar();
+      try {
+        note = await makeToneNote(widget.accounts.first);
+      } finally {
+        _busy = false;
+        messenger.hideCurrentSnackBar();
+      }
       if (note == null) {
         messenger.showSnackBar(
           const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
@@ -279,6 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     // Saved even when the screen was left meanwhile; only setState needs it.
     final tone = picked == 'past' && note == null ? 'neat' : picked;
+    // copyWith can't null the note: copy any new AppSettings field by hand.
     final next = AppSettings(
       listSize: _settings.listSize,
       checkMinutes: _settings.checkMinutes,
