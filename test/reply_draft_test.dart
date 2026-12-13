@@ -126,4 +126,34 @@ void main() {
       ['보낸이', '제목', '본문', 'a@b.c', 3, '<x>'],
     );
   });
+
+  test('a tone answer picks neat or past, or nothing when unclear', () {
+    for (final s in ['1', '1번', '일 번', '첫 번째', '첫째요', '단정', '단정한 말투로 해 줘', '하나']) {
+      expect(parseToneChoice(s), 'neat', reason: s);
+    }
+    for (final s in ['2', '2번이요', '이 번', '두 번째', '둘째', '전에', '전에 보낸 메일 말투']) {
+      expect(parseToneChoice(s), 'past', reason: s);
+    }
+    for (final s in ['', '음', '일단 써 줘', '단정한 거 말고 전에 보낸 거', '이번 메일']) {
+      expect(parseToneChoice(s), isNull, reason: s);
+    }
+  });
+
+  test('"몰라" and "나중에" said alone give up a blank', () {
+    for (final s in ['몰라', '몰라요', '모르겠어', '잘 모르겠어요.', '모르겠습니다', '나중에', '나중에요']) {
+      expect(isDontKnow(s), isTrue, reason: s);
+    }
+    for (final s in ['세 시', '나중에 다시 드릴게요', '모레요', '']) {
+      expect(isDontKnow(s), isFalse, reason: s);
+    }
+  });
+
+  test('blanksIn lists each blank still in the text once', () {
+    expect(blanksIn('[시간]까지 [장소]에서, [시간]'), ['[시간]', '[장소]']);
+    expect(blanksIn('세 시까지'), isEmpty);
+  });
+
+  test('an answer cleaned to nothing is empty', () {
+    expect(cleanAnswer('요'), '');
+  });
 }

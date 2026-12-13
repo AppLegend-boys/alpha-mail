@@ -69,3 +69,29 @@ String fillBlank(String text, String label, String answer) {
       ? text.replaceAll(key, value)
       : text.replaceAll('$key$tail', value).replaceAll(key, value);
 }
+
+/// Each blank still in [text], with its brackets, once.
+List<String> blanksIn(String text) =>
+    {for (final m in _blank.allMatches(text)) m[0]!}.toList();
+
+String _tight(String said) => said.replaceAll(RegExp(r'[\s.!?,]'), '');
+
+// A number said alone, as in "1번", "두 번째", "둘째요", "일 번으로 해 줘".
+const _picked = r'(번|번째|째)?(이요|요|으로|로)?(해|해요|해줘|할게|할게요|하자)?$';
+
+/// 'neat' for 단정한 말투 (1), 'past' for 전에 보낸 메일 말투 (2), null when
+/// unclear or both.
+String? parseToneChoice(String said) {
+  final t = _tight(said);
+  final neat = RegExp('^(1|일|하나|첫)$_picked').hasMatch(t) || t.contains('단정');
+  final past = RegExp('^(2|이|둘|두)$_picked').hasMatch(t) ||
+      t.contains('전에') ||
+      t.contains('보낸');
+  return neat == past ? null : (neat ? 'neat' : 'past');
+}
+
+/// "몰라", "잘 모르겠어요", "나중에" said alone, giving up on a blank. Not
+/// "나중에 다시 드릴게요", which can be the answer.
+bool isDontKnow(String said) => RegExp(
+  r'^(잘)?(몰라|모르겠)(요|어|어요|네요|습니다)?$|^나중에(요|할게|할게요)?$',
+).hasMatch(_tight(said));
