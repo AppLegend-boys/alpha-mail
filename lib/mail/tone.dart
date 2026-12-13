@@ -15,7 +15,7 @@ String? toneNoteProblem(String note) {
   if (RegExp(r'https?://|www\.', caseSensitive: false).hasMatch(note)) {
     return '링크가 있어요';
   }
-  if (RegExp(r'\d').hasMatch(note)) return '숫자가 있어요';
+  if (RegExp(r'\p{Nd}', unicode: true).hasMatch(note)) return '숫자가 있어요';
   return null;
 }
 
@@ -31,7 +31,7 @@ String toneNotePrompt(List<String> sentSnippets) {
   return '다음은 제가 보낸 메일들입니다.\n'
       '${[for (var i = 0; i < shown.length; i++) '--- 메일 ${i + 1} ---\n${shown[i]}'].join('\n')}\n\n'
       '제가 메일을 쓰는 말투를 한 줄로만 설명하고 내용·이름·숫자는 쓰지 마세요. '
-      '설명만 답하세요.';
+      '설명만 답하세요. 말투를 알 수 없으면 \'정중한 존댓말\'이라고만 답하세요.';
 }
 
 /// A one-line note on how the user writes, from their last sent mails, by

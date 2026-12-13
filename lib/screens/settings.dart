@@ -105,7 +105,11 @@ class AppSettings {
     autoDeviceName: json['autoDeviceName'] as String?,
     autoRanOn: json['autoRanOn'] as String?,
     readVoice: json['readVoice'] as int? ?? 0,
-    replyTone: json['replyTone'] as String? ?? 'ask',
+    replyTone: switch (json['replyTone']) {
+      'neat' => 'neat',
+      'past' => 'past',
+      _ => 'ask',
+    },
     replyToneNote: json['replyToneNote'] as String?,
   );
 

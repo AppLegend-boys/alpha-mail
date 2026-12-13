@@ -89,10 +89,23 @@ void main() {
   });
 
   test('the tone note prompt shows at most 3 mails of 300 characters', () {
-    final p = toneNotePrompt(['가' * 400, '나', '다', '라' * 50]);
+    final p = toneNotePrompt(['가' * 400, '나', '다', '꽃' * 50]);
     expect(p, contains('내용·이름·숫자는 쓰지 마세요'));
     expect(p, contains('가' * 300));
     expect(p, isNot(contains('가' * 301)));
-    expect(p, isNot(contains('라')));
+    expect(p, isNot(contains('꽃')));
+    expect(p, contains("말투를 알 수 없으면 '정중한 존댓말'이라고만 답하세요."));
+  });
+
+  test('a tone note with full-width digits is rejected', () {
+    expect(toneNoteProblem('３시에 쓰는 말투'), isNotNull);
+  });
+
+  test('an unknown saved tone falls back to ask', () {
+    for (final bad in ['foo', 3, null, 'ask']) {
+      expect(AppSettings.fromJson({'replyTone': bad}).replyTone, 'ask');
+    }
+    expect(AppSettings.fromJson({'replyTone': 'neat'}).replyTone, 'neat');
+    expect(AppSettings.fromJson({'replyTone': 'past'}).replyTone, 'past');
   });
 }
