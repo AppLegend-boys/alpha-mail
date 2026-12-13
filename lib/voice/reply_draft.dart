@@ -23,6 +23,9 @@ final _blank = RegExp(r'\[([^\[\]\n]+)\]');
 
 bool hasBlank(String text) => _blank.hasMatch(text);
 
+/// True while any of [blanks] (each with its brackets) is still in [body].
+bool openBlank(String body, List<String> blanks) => blanks.any(body.contains);
+
 /// Gemma's "body, a `===` line, then `[label] question` lines". Null when the
 /// blanks and the questions don't match one to one.
 ReplyDraft? parseReplyDraft(String raw) {

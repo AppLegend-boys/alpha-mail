@@ -108,4 +108,22 @@ void main() {
     expect(AppSettings.fromJson({'replyTone': 'neat'}).replyTone, 'neat');
     expect(AppSettings.fromJson({'replyTone': 'past'}).replyTone, 'past');
   });
+
+  test('openBlank holds only the listed blanks that are still there', () {
+    expect(openBlank('안녕하세요 [시간]까지', ['[시간]']), isTrue);
+    expect(openBlank('안녕하세요 세 시까지', ['[시간]']), isFalse);
+    expect(openBlank('[공지] 안내', []), isFalse);
+    expect(openBlank('[공지] 안내 [시간]', ['[시간]']), isTrue);
+  });
+
+  test('withDraft changes only the draft', () {
+    const m = Mail('보낸이', '제목', '본문', '1분', '',
+        address: 'a@b.c', senderAddress: 'a@b.c', uid: 3, messageId: '<x>');
+    final d = m.withDraft('x');
+    expect(d.draft, 'x');
+    expect(
+      [d.from, d.subject, d.body, d.address, d.uid, d.messageId],
+      ['보낸이', '제목', '본문', 'a@b.c', 3, '<x>'],
+    );
+  });
 }

@@ -999,6 +999,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           speech: _speech,
                         ),
                       ),
+                      onReplyDraft: (mail, draft, blanks) => _push(
+                        ComposeScreen(
+                          from: [homeLabel],
+                          mail: mail.withDraft(draft),
+                          accounts: _inbox.accounts,
+                          speech: _speech,
+                          blanks: blanks,
+                        ),
+                      ),
                       onSettings: _openSettings,
                       onConnect: _openConnect,
                     )

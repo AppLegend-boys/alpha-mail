@@ -82,6 +82,7 @@ class VoiceHome extends StatefulWidget {
     required this.onOpenMail,
     required this.onCompose,
     required this.onReply,
+    required this.onReplyDraft,
     required this.onSettings,
     required this.onConnect,
   });
@@ -104,6 +105,10 @@ class VoiceHome extends StatefulWidget {
   final VoidCallback onOpenMail;
   final VoidCallback onCompose;
   final void Function(Mail) onReply;
+
+  /// Opens compose with a drafted reply and the blanks left in it.
+  final void Function(Mail mail, String draft, List<String> blanks)
+  onReplyDraft;
   final VoidCallback onSettings;
   final VoidCallback onConnect;
 
