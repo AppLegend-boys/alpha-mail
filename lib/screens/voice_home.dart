@@ -397,18 +397,23 @@ class _VoiceHomeState extends State<VoiceHome> {
     }
     if (_step == VoiceStep.filling) {
       if (!_s.listening || _paused) return;
-      // Only these two: a bare "보내" here must not send a draft with a blank.
+      // A bare "보내" or "다시" here is dropped: it must not send a draft
+      // with a blank, nor be written into it as the answer.
       return switch (quickCommand(said, confirming: true)) {
         Quick.stop => _quit(),
         Quick.cancel => _cancelReply(),
+        Quick.send || Quick.again => _s.clear(),
         _ => _waitForAnswer(_replyPause),
       };
     }
     if (_step == VoiceStep.toning) {
       if (!_s.listening || _paused || !_answering) return;
       _s.clear();
+      final quick = quickCommand(said, confirming: true);
+      // "보내"/"다시" are no tone answer: dropped, the question still waits.
+      if (quick == Quick.send || quick == Quick.again) return;
       setState(() => _say(said, mine: true));
-      return switch (quickCommand(said, confirming: true)) {
+      return switch (quick) {
         Quick.stop => _quit(),
         Quick.cancel => _cancelReply(),
         _ => _toneAnswer(said),
@@ -924,19 +929,27 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// The first reply: with no sent mail to take a tone from, 단정한 말투
   /// without asking; otherwise asks which.
   Future<void> _chooseTone(int run) async {
-    var sent = false;
+    bool? sent;
     try {
-      final mails = await _replyTo!.account!.fetchRecent(
-        limit: 1,
-        folder: MailFolder.sent,
-      );
+      final mails = await _replyTo!.account!
+          .fetchRecent(limit: 1, folder: MailFolder.sent)
+          .timeout(const Duration(seconds: 8));
       sent = mails.isNotEmpty;
     } catch (e) {
       debugPrint('Could not look at sent mail: $e');
     }
     if (!mounted || run != _run) return;
     _unclear = 0;
-    sent ? _askTone() : _setTone('neat');
+    switch (sent) {
+      case true:
+        _askTone();
+      case false:
+        _setTone('neat');
+      case null:
+        // Couldn't look: 단정한 말투 for this reply only, asked again next time.
+        _tone = neatTone;
+        await _goOnReply(run);
+    }
   }
 
   Future<void> _askTone({bool again = false}) async {
@@ -951,6 +964,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       _say(text);
     });
     await _stopMic();
+    if (!mounted || run != _run) return;
     final problem = await _reader.speak(text);
     if (!mounted || run != _run) return;
     if (problem != null && problem != Reader.cut) showProblem(context, problem);
@@ -1125,6 +1139,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       _say(text);
     });
     await _stopMic();
+    if (!mounted || run != _run) return;
     final problem = await _reader.speak(text);
     if (!mounted || run != _run) return;
     if (problem != null && problem != Reader.cut) showProblem(context, problem);
@@ -1164,6 +1179,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       _say(notice);
     });
     await _stopMic();
+    if (!mounted || run != _run) return;
     await _reader.speak(notice);
     if (!mounted || run != _run) return;
     _run++;
@@ -1246,6 +1262,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       _say(text);
     });
     await _stopMic();
+    if (!mounted || run != _run) return;
     await _reader.speak(text);
     if (!mounted || run != _run) return;
     _blanks = [
@@ -1256,7 +1273,11 @@ class _VoiceHomeState extends State<VoiceHome> {
     _askBlank();
   }
 
-  void _cancelReply() => _sayThenNext('안 보냈어요.', ++_run);
+  void _cancelReply() {
+    // The pill ignores this step, so a tap can't resume the cancelled reply.
+    setState(() => _step = VoiceStep.drafting);
+    _sayThenNext('안 보냈어요.', ++_run);
+  }
 
   /// Says [text], then reads on from the next mail.
   Future<void> _sayThenNext(String text, int run) async {
