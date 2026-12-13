@@ -302,6 +302,8 @@ void main() {
   test('voice pill follows the spoken reply', () {
     expect(pillText(VoiceStep.dictating).$1, '듣고 있어요');
     expect(pillText(VoiceStep.drafting).$1, '답장 쓰는 중');
+    expect(pillText(VoiceStep.toning).$1, '말투를 골라 주세요');
+    expect(pillText(VoiceStep.filling).$1, '빈칸 채우는 중');
     expect(pillText(VoiceStep.confirming), ('보낼까요?', '“보내”, “다시”, “취소”'));
     expect(pillText(VoiceStep.sending).$1, '보내는 중');
   });

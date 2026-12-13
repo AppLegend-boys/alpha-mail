@@ -1008,6 +1008,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           blanks: blanks,
                         ),
                       ),
+                      settings: _settings,
+                      onSaveSettings: _saveSettings,
                       onSettings: _openSettings,
                       onConnect: _openConnect,
                     )

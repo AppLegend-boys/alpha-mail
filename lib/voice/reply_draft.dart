@@ -44,7 +44,8 @@ ReplyDraft? parseReplyDraft(String raw) {
   }
   final asked = blanks.map((b) => b.label).toList();
   if (asked.toSet().length != asked.length) return null;
-  if (!(asked.toSet().containsAll(labels) && labels.toSet().containsAll(asked))) {
+  if (!(asked.toSet().containsAll(labels) &&
+      labels.toSet().containsAll(asked))) {
     return null;
   }
   return ReplyDraft(text: text, blanks: blanks);
@@ -84,7 +85,8 @@ const _picked = r'(번|번째|째)?(이요|요|으로|로)?(해|해요|해줘|�
 String? parseToneChoice(String said) {
   final t = _tight(said);
   final neat = RegExp('^(1|일|하나|첫)$_picked').hasMatch(t) || t.contains('단정');
-  final past = RegExp('^(2|이|둘|두)$_picked').hasMatch(t) ||
+  final past =
+      RegExp('^(2|이|둘|두)$_picked').hasMatch(t) ||
       t.contains('전에') ||
       t.contains('보낸');
   return neat == past ? null : (neat ? 'neat' : 'past');
