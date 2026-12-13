@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:alpha_mail/voice/commands.dart';
 import 'package:alpha_mail/voice/model_downloads.dart';
 import 'package:alpha_mail/voice/speech.dart';
+import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/compose.dart';
 import 'package:alpha_mail/screens/help.dart';
@@ -38,8 +40,18 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  test('a spoken reply goes only to the sender', () {
+    Mail m(String a, String s) =>
+        Mail('a', 's', 'b', '', '', address: a, senderAddress: s);
+    expect(m('x@naver.com', 'X@Naver.com').repliesToSender, isTrue);
+    expect(m('reply@other.com', 'x@naver.com').repliesToSender, isFalse);
+    expect(m('', '').repliesToSender, isTrue);
+  });
+
   test('AppSettings keeps the read voice', () {
-    final json = jsonDecode(jsonEncode(const AppSettings(readVoice: 7).toJson()));
+    final json = jsonDecode(
+      jsonEncode(const AppSettings(readVoice: 7).toJson()),
+    );
     expect(AppSettings.fromJson(json as Map<String, dynamic>).readVoice, 7);
     expect(AppSettings.fromJson({}).readVoice, 0);
   });
@@ -140,24 +152,6 @@ void main() {
     expect(isSkipCommand('다음 메일입니다'), isFalse);
   });
 
-  test('a recipient can be named or spelled aloud', () {
-    const contacts = {'허재혁': 'jh@manyfast.io', '토스뱅크': 'no-reply@toss.im'};
-    expect(findRecipient('허재혁 님에게요.', contacts), 'jh@manyfast.io');
-    expect(findRecipient('재혁', contacts), 'jh@manyfast.io');
-    expect(findRecipient('minji 골뱅이 네이버 닷 컴', contacts), 'minji@naver.com');
-    expect(
-      findRecipient('gunwoo405@gmail.com.', contacts),
-      'gunwoo405@gmail.com',
-    );
-    expect(findRecipient('김철수', contacts), isNull);
-    expect(findRecipient('어', contacts), isNull);
-    // To oneself: the account the mail goes from.
-    const me = 'gunwoo405@naver.com';
-    expect(findRecipient('나한테', contacts, me: me), me);
-    expect(findRecipient('내게요.', contacts, me: me), me);
-    expect(findRecipient('나에게', contacts, me: me), me);
-    expect(findRecipient('나한테', contacts), isNull);
-  });
 
   test('speakable puts what the voice would spell out into words', () {
     expect(
@@ -318,5 +312,36 @@ void main() {
     expect(isYesCommand('어제 회의'), isFalse);
     expect(isLaterCommand('나중에'), isTrue);
     expect(isLaterCommand('그만 읽어'), isTrue);
+  });
+
+  test('a spoken reply draft is checked before it is read', () {
+    expect(draftProblem('안녕하세요. 내일 보내 드리겠습니다.'), isNull);
+    for (final ok in [
+      '3시에 John과 회의 괜찮습니다.',
+      '주문번호 #1234 확인했습니다.',
+      'hong@naver.com으로 보내 드리겠습니다.',
+    ]) {
+      expect(draftProblem(ok), isNull, reason: ok);
+    }
+    for (final bad in [
+      '',
+      '네',
+      '가' * 601,
+      '"내일 보내겠습니다."',
+      '**내일** 보내겠습니다',
+      '초안: 내일 보내겠습니다',
+      'Sure, I will send it tomorrow.',
+      '12345 !!!',
+      '# 제목\n내일 보내겠습니다',
+      '**굵게** 보내겠습니다',
+    ]) {
+      expect(draftProblem(bad), isNotNull, reason: bad);
+    }
+  });
+
+  test('a reply with its content is parsed in one go', () {
+    final intent = parseIntent('{"action":"reply","content":"내일 보내겠다"}');
+    expect(intent?.action, IntentAction.reply);
+    expect(intent?.content, '내일 보내겠다');
   });
 }

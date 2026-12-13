@@ -40,46 +40,9 @@ SendAnswer sendAnswer(String said) => _no.hasMatch(said)
     ? SendAnswer.yes
     : SendAnswer.unclear;
 
-/// The address of whoever [said] names: a spoken address ("minji 골뱅이
-/// 네이버 닷 컴") or, from [contacts] (name → address), a name. "나한테" or
-/// "내게" is [me], the account the mail goes from.
-String? findRecipient(String said, Map<String, String> contacts, {String? me}) {
-  var spoken = said.toLowerCase();
-  for (final (word, text) in [
-    (RegExp(r'골뱅이|앳'), '@'),
-    (RegExp(r'닷|점'), '.'),
-    (RegExp(r'지메일'), 'gmail'),
-    (RegExp(r'네이버'), 'naver'),
-    (RegExp(r'다음'), 'daum'),
-    (RegExp(r'컴'), 'com'),
-    (RegExp(r'넷'), 'net'),
-  ]) {
-    spoken = spoken.replaceAll(word, text);
-  }
-  final address = RegExp(
-    r'[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]+',
-  ).firstMatch(spoken.replaceAll(RegExp(r'\s'), ''))?[0];
-  if (address != null) return address.replaceAll(RegExp(r'\.+$'), '');
-  // "허재혁 님에게요." → 허재혁
-  String bare(String s) => s
-      .toLowerCase()
-      .replaceAll(RegExp(r'[\s.,!?]'), '')
-      .replaceAll(RegExp(r'(님|씨|께|에게|한테|요)+$'), '');
-  final name = bare(said);
-  if (const {'나', '저', '내게', '제게', '나자신'}.contains(name)) return me;
-  if (name.length < 2) return null;
-  for (final MapEntry(key: contact, value: address) in contacts.entries) {
-    final known = bare(contact);
-    if (known.length >= 2 && (known.contains(name) || name.contains(known))) {
-      return address;
-    }
-  }
-  return null;
-}
-
 /// Where the voice flow is: the app talking, the user dictating, the user
 /// answering 보낼까요?, or the mail going out.
-enum _Step { idle, talking, dictating, naming, confirming, sending }
+enum _Step { idle, talking, dictating, confirming, sending }
 
 /// 04 — writes a new mail, or with [mail] a reply to it; nothing is sent
 /// without a clear yes.
@@ -92,11 +55,8 @@ class ComposeScreen extends StatefulWidget {
     this.account,
     this.speech,
     this.byVoice = false,
-    this.contacts = const {},
   });
 
-  /// Names to addresses the voice flow can pick a recipient from.
-  final Map<String, String> contacts;
   final List<String> from;
 
   /// The mail being answered; null for a new mail.
@@ -150,11 +110,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
   /// Why the voice flow stopped, shown until it starts again.
   String? _note;
 
-  /// Times 보낼까요? or 누구에게 was asked again after an answer it didn't
+  /// Times 보낼까요? was asked again after an answer it didn't
   /// understand.
   int _asked = 0;
 
-  /// The body came from dictating, so the mic picks up at the recipient or
+  /// The body came from dictating, so the mic picks up at
   /// 보낼까요? instead of asking for the body again.
   bool _dictated = false;
 
@@ -277,8 +237,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
       case _Step.dictating:
         _body.text = '$_base ${s.heard}'.trim();
         if (s.heard.isNotEmpty) _dictated = true;
-      case _Step.naming when s.heard.isNotEmpty:
-        _name(s.heard);
       case _Step.confirming when s.heard.isNotEmpty:
         _answer(s.heard);
       default:
@@ -296,8 +254,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         _confirm();
       case _Step.dictating when _quiet >= const Duration(seconds: 8):
         _stopSaying('잘 듣지 못했어요. 마이크를 눌러 다시 말씀해 주세요.');
-      case _Step.confirming || _Step.naming
-          when _quiet >= const Duration(seconds: 8):
+      case _Step.confirming when _quiet >= const Duration(seconds: 8):
         _stopSaying('대답이 없어서 보내지 않았어요.');
       default:
     }
@@ -308,8 +265,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     await _mute();
     if (!mounted || _step != _Step.talking) return;
     if (_address.isEmpty) {
-      _asked = 0;
-      return _retry('누구에게 보낼까요? 이름이나 메일 주소를 말씀해 주세요.', _Step.naming);
+      return _stopSaying('받는 사람 주소를 입력해 주세요.');
     }
     // The recipient is read out too: a misheard name must not slip by.
     if (!await _say(
@@ -337,22 +293,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
         _stopSaying('대답을 알아듣지 못해서 보내지 않았어요.');
       case SendAnswer.unclear:
         _retry('보내, 다시, 취소 중에 말씀해 주세요.', _Step.confirming);
-    }
-  }
-
-  void _name(String said) {
-    if (findRecipient(said, widget.contacts, me: _sender?.address)
-        case final address?) {
-      setState(() {
-        _to.text = address;
-        _domain = null;
-      });
-      _asked = 0;
-      _confirm();
-    } else if (++_asked > 2) {
-      _stopSaying('받는 사람을 찾지 못했어요. 메일 주소를 입력해 주세요.');
-    } else {
-      _retry('못 찾았어요. 이름이나 메일 주소를 다시 말씀해 주세요.', _Step.naming);
     }
   }
 
@@ -437,7 +377,6 @@ class _ComposeScreenState extends State<ComposeScreen> {
   (String, String)? get _status => switch (_step) {
     _Step.talking => ('잠시만요', '안내가 끝나면 말씀해 주세요'),
     _Step.dictating => ('듣고 있어요', '다 말씀하시고 잠시 멈추면 읽어 드려요'),
-    _Step.naming => ('누구에게 보낼까요?', '이름, 메일 주소, 또는 "나한테"'),
     _Step.confirming => ('보낼까요?', '"보내", "다시", "취소"로 말씀해 주세요'),
     _Step.sending => ('보내는 중이에요', _address),
     _Step.idle => switch (_note) {

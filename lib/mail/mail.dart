@@ -17,6 +17,7 @@ class Mail {
     this.uid,
     this.seen = false,
     this.address = '',
+    this.senderAddress = '',
     this.messageId,
     this.partial = false,
     this.folder = MailFolder.all,
@@ -39,6 +40,14 @@ class Mail {
   /// Where a reply goes: the reply-to or sender address (the recipient's
   /// for sent mail); empty for the example mails.
   final String address;
+
+  /// The From address, which [address] differs from when a Reply-To is set.
+  final String senderAddress;
+
+  /// A spoken reply is sent without the chance to check the recipient, so it
+  /// only goes to the sender.
+  bool get repliesToSender =>
+      address.toLowerCase() == senderAddress.toLowerCase();
   final String subject;
   final String body;
 

@@ -9,6 +9,7 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'mail.dart';
+import 'search.dart';
 
 /// Mail services the app can read over IMAP. Naver takes an app password,
 /// which needs two-step login turned on; Gmail and Outlook take OAuth.
@@ -405,6 +406,34 @@ class MailAccount {
     (client, _) => client.uidMarkSeen(MessageSequence.fromId(uid, isUid: true)),
   );
 
+  /// The inbox mails that fit [q]. The server narrows by sender, dates and
+  /// subject; a keyword it can't find in a subject is looked for in the text
+  /// of what's left, since Naver can't search a Korean body.
+  Future<({List<Mail> mails, int total, bool tooMany})> search(
+    MailQuery q, {
+    DateTime? now,
+  }) => _inInbox((client, _) async {
+    final at = now ?? DateTime.now();
+    String criteria(bool withKeywords) {
+      final c = q.toSearch(at, withKeywords: withKeywords).toString();
+      return c.trim().isEmpty ? 'ALL' : c;
+    }
+
+    final first = await _newest(client, criteria(true), searchShown);
+    if (first.mails.isNotEmpty || q.keywords.isEmpty) {
+      return (mails: first.mails, total: first.total, tooMany: false);
+    }
+    // Too many to read through: say so without fetching any of them.
+    final pool = await _newest(
+      client,
+      criteria(false),
+      searchCandidates,
+      maxTotal: searchCandidates,
+    );
+    final r = narrowByBody(pool.mails, pool.total, q);
+    return (mails: r.mails, total: r.mails.length, tooMany: r.tooMany);
+  });
+
   /// [markSeen] for several, over one connection.
   Future<void> markSeenAll(List<int> uids) => _inInbox(
     (client, _) =>
@@ -477,6 +506,7 @@ class MailAccount {
     int limit, {
     int? before,
     MailFolder folder = MailFolder.all,
+    int? maxTotal,
   }) async {
     if (before != null) {
       // Nothing is older than UID 1, and "UID 1:0" is not a valid range.
@@ -492,6 +522,10 @@ class MailAccount {
       )).matchingSequence?.toList(),
     ]..sort();
     if (ids.isEmpty) return (total: 0, mails: <Mail>[]);
+    // More than [maxTotal]: the caller only wants to know how many.
+    if (maxTotal != null && ids.length > maxTotal) {
+      return (total: ids.length, mails: <Mail>[]);
+    }
     final newest = ids.sublist(ids.length > limit ? ids.length - limit : 0);
     final listed = await client.uidFetchMessages(
       MessageSequence.fromIds(newest, isUid: true),
@@ -616,6 +650,7 @@ class MailAccount {
       // No AI drafts yet, so a reply starts empty.
       '',
       address: (sent ? from : m.replyTo?.firstOrNull ?? from)?.email ?? '',
+      senderAddress: from?.email ?? '',
       html: html == null ? null : _inlineImages(m, html),
       source: service.label,
       date: m.decodeDate(),

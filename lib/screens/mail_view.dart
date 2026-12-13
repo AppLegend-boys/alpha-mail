@@ -20,20 +20,26 @@ import 'help.dart';
 /// Whether [said] asks to skip to the next mail. Only a bare "다음" counts:
 /// the mic also catches the app's own voice and mail text like "다음 주
 /// 월요일까지".
-bool isSkipCommand(String said) => _skip.hasMatch(said);
-final _skip = RegExp(
-  r'^\s*(다음|다음 거|다음 꺼|다음 메일|넘겨|넘어가|건너뛰어)\s*(줘|요)?\s*[.!?]?\s*$',
-);
+bool isSkipCommand(String said) => _skip.hasMatch(tight(said));
+final _skip = RegExp(r'^(다음|다음거|다음꺼|다음메일|넘겨|넘어가|건너뛰어)(줘|요)?[.!?]?$');
+
+/// Whether [said] asks for the mail before this one.
+bool isPreviousCommand(String said) => _previous.hasMatch(tight(said));
+final _previous = RegExp(r'^(이전|이전거|이전꺼|이전메일|전메일|앞메일|앞에거|뒤로)(줘|요)?[.!?]?$');
+
+/// [said] without spaces: SenseVoice writes "읽 어 줘" and "그 만" with a
+/// space between syllables, which the plain words below would never match.
+String tight(String said) => said.replaceAll(RegExp(r'\s+'), '');
 
 // ponytail: keyword match, not intent parsing; enough for "어, 해줘" /
 // "나중에" until a real assistant backend answers.
 // A bare "응"/"네" only counts as the whole answer; inside other words it
 // fired on background chatter.
-bool isYesCommand(String said) => _yes.hasMatch(said);
-final _yes = RegExp(r'읽어|읊어|해줘|해 줘|그래|좋아|^\s*(응|네|예|어)\s*[.!?]?\s*$');
+bool isYesCommand(String said) => _yes.hasMatch(tight(said));
+final _yes = RegExp(r'읽어|읊어|해줘|그래|좋아|^(응|네|예|어)[.!?]?$');
 
 /// "나중에", "그만" or "취소".
-bool isLaterCommand(String said) => _later.hasMatch(said);
+bool isLaterCommand(String said) => _later.hasMatch(tight(said));
 final _later = RegExp(r'나중|그만|취소');
 
 class BriefingScreen extends StatefulWidget {
@@ -69,6 +75,8 @@ class BriefingScreen extends StatefulWidget {
 class _BriefingScreenState extends State<BriefingScreen>
     with SingleTickerProviderStateMixin {
   late int _index = widget.index;
+  String? _lastFrom;
+  int _streak = 0;
 
   /// Reading hands-free tells a sender's mails as one, so they sit together.
   late final List<List<Mail>> _units = widget.autoRead
@@ -168,6 +176,18 @@ class _BriefingScreenState extends State<BriefingScreen>
     setState(() {});
   }
 
+  /// How many mails in a row came from this sender changes the wording.
+  String _intro(Mail mail, bool next) {
+    _streak = next && _lastFrom == mail.from ? _streak + 1 : 0;
+    _lastFrom = mail.from;
+    return spokenIntro(
+      mail.from,
+      mail.subject,
+      streak: _streak,
+      date: mail.date,
+    );
+  }
+
   /// Reads who and what, then the AI summary once it's written (the whole
   /// body if [whole], or the summary model isn't downloaded or fails).
   Future<void> _read({bool next = false, bool whole = false}) async {
@@ -191,7 +211,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (!mounted || _index != i) return;
     final problem = await _reader.speak(
       // Not "다음 메일": the mic listening for "다음" would hear it.
-      '${next ? '이어서 읽을게요.\n' : ''}${mail.from}.\n${mail.subject}.',
+      '${next ? '이어서 읽을게요.\n' : ''}${_intro(mail, next)}',
       then: rest,
     );
     // Cut off by a tap or another read: that one decides what comes next.
@@ -302,6 +322,8 @@ class _BriefingScreenState extends State<BriefingScreen>
     }
   }
 
+  bool _judging = false;
+
   void _onSpeech() {
     final s = widget.speech!;
     if (s.heard.isEmpty) return;
@@ -317,18 +339,58 @@ class _BriefingScreenState extends State<BriefingScreen>
       if (each != null) _answer(each);
       return;
     }
-    final skip = _auto && isSkipCommand(s.heard);
+    final said = s.heard;
     // shortcut: each sentence is judged alone and then dropped; good enough
     // for one-word commands, not for longer ones.
     s.clear();
-    if (skip) {
-      _reader.stop();
-      _readNext();
+    if (!_auto) return;
+    final quick = quickCommand(said);
+    if (quick != null) return _obey(quick);
+    // Not a plain command: Gemma guesses what a mis-heard sentence meant.
+    if (_judging) return;
+    _judging = true;
+    judgeSaid(said, reading: true).then((a) {
+      _judging = false;
+      if (!mounted || !_auto) return;
+      switch (a) {
+        case IntentAction.stop || IntentAction.later:
+          _obey(Quick.stop);
+        case IntentAction.next:
+          _obey(Quick.next);
+        case IntentAction.previous:
+          _obey(Quick.previous);
+        case _:
+      }
+    });
+  }
+
+  void _obey(Quick q) {
+    switch (q) {
+      case Quick.stop:
+        _auto = false;
+        _reader.stop();
+        _unhear();
+      case Quick.next:
+        _reader.stop();
+        _readNext();
+      case Quick.previous:
+        _reader.stop();
+        _readPrevious();
+      case _:
     }
+  }
+
+  void _readPrevious() {
+    if (_index > 0) {
+      setState(() => _index--);
+      _markShown();
+    }
+    _read(next: true);
   }
 
   /// Hands-free reading: on to the next mail, or says it's done.
   void _readNext() {
+    if (!mounted) return; // The screen was left while the last mail read.
     if (_index == _mails.length - 1) {
       setState(() => _auto = false);
       _unhear();

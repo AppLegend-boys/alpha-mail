@@ -40,15 +40,8 @@ void main() {
 
   final naver = MailAccount('minji', 'pw');
   final gmail = MailAccount.google('minji@gmail.com', 'token');
-  Mail mail(String s, MailAccount a, int day) => Mail(
-    '보낸이',
-    s,
-    '',
-    '',
-    '',
-    account: a,
-    date: DateTime(2026, 11, day, 9),
-  );
+  Mail mail(String s, MailAccount a, int day) =>
+      Mail('보낸이', s, '', '', '', account: a, date: DateTime(2026, 11, day, 9));
 
   test('pickMails keeps the numbers Gemma chose that exist, once each', () {
     final n1 = mail('n1', naver, 6);
@@ -79,5 +72,48 @@ void main() {
   test('replySubject adds Re: once', () {
     expect(replySubject('회의'), 'Re: 회의');
     expect(replySubject('RE: 회의'), 'RE: 회의');
+  });
+
+  test(
+    'parseIntent reads a search, and refuses one with nothing to search',
+    () {
+      final i = parseIntent(
+        '{"action":"search","from":"김민지","aroundDaysAgo":30}',
+      )!;
+      expect(i.action, IntentAction.search);
+      expect(i.query!.from, '김민지');
+      expect(i.query!.aroundDaysAgo, 30);
+      // No usable condition: nothing to ask the server, so it asks the user
+      // what to look for (a search with no query).
+      final empty = parseIntent('{"action":"search"}')!;
+      expect(empty.action, IntentAction.search);
+      expect(empty.query, isNull);
+      expect(
+        parseIntent('{"action":"search","from":" ","aroundDaysAgo":-1}')!.query,
+        isNull,
+      );
+    },
+  );
+
+  test('intentPrompt lists the senders it knows and shows searches', () {
+    final prompt = intentPrompt(
+      '김민지 메일 찾아줘',
+      mails: const [],
+      unread: 0,
+      reading: false,
+      now: DateTime(2026, 12, 12),
+      senders: ['김민지', '박서준'],
+    );
+    expect(prompt, contains('김민지, 박서준'));
+    expect(prompt, contains('"action":"search"'));
+    expect(prompt, contains('"aroundDaysAgo":30'));
+    final none = intentPrompt(
+      '찾아줘',
+      mails: const [],
+      unread: 0,
+      reading: false,
+      now: DateTime(2026, 12, 12),
+    );
+    expect(none, isNot(contains('아는 보낸 사람')));
   });
 }

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'importance.dart';
 import 'mail.dart';
 import 'mail_account.dart';
+import 'search.dart';
 import 'summary.dart';
 import '../widgets.dart';
 
@@ -51,6 +52,32 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   void notifyListeners() {
     _mails = null;
     super.notifyListeners();
+  }
+
+  /// Searches every linked account at once. One that fails or doesn't
+  /// answer in 15 seconds is named in `failed`; the others still count.
+  Future<SearchResult> search(MailQuery q) async {
+    final failed = <String>[];
+    Future<({List<Mail> mails, int total, bool tooMany})?> one(
+      MailAccount a,
+    ) async {
+      try {
+        return await a.search(q).timeout(const Duration(seconds: 15));
+      } catch (e) {
+        debugPrint('Search on ${a.address} failed: $e');
+        failed.add(a.address);
+        return null;
+      }
+    }
+
+    final found = [for (final r in await Future.wait(accounts.map(one))) ?r];
+    return (
+      mails: mergeFound([for (final r in found) r.mails]),
+      // An account that was too crowded to read has no count to add.
+      total: found.fold(0, (n, r) => r.tooMany ? n : n + r.total),
+      tooMany: found.any((r) => r.tooMany),
+      failed: failed,
+    );
   }
 
   /// What gets read aloud: important first, without ads.
