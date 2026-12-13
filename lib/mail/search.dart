@@ -123,12 +123,14 @@ class _Raw extends SearchTerm {
 }
 
 /// What a search over the linked accounts found.
-/// [total] is how many matched (the mails may be fewer than that).
+/// [total] is how many matched (the mails may be fewer than that);
+/// [accounts] is how many were searched, [failed] the ones that didn't answer.
 typedef SearchResult = ({
   List<Mail> mails,
   int total,
   bool tooMany,
   List<String> failed,
+  int accounts,
 });
 
 /// How many mails a search shows, and how many candidates the app will read
@@ -161,11 +163,17 @@ List<Mail> mergeFound(List<List<Mail>> perAccount, {int limit = searchShown}) =>
 /// number, not just those shown), what was left out, and, when nothing was
 /// found, what was looked for so a misheard name is noticed.
 String searchReply(SearchResult r, MailQuery q) {
-  final failed = r.failed.isEmpty ? '' : ' 한 계정은 확인하지 못했어요.';
+  final lost = r.failed.length;
+  final failed = lost == 0
+      ? ''
+      : ' ${lost == 1 ? '한' : '$lost개'} 계정은 확인하지 못했어요.';
   if (r.mails.isEmpty) {
-    return r.tooMany
-        ? '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.'
-        : '${q.describe()}은 없었어요.$failed';
+    if (r.tooMany) return '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.';
+    // No account answered: nothing is known about the mail.
+    if (lost > 0 && lost >= r.accounts) return '계정에 연결하지 못해 메일을 찾지 못했어요.';
+    return lost == 0
+        ? '${q.describe()}은 없었어요.'
+        : '확인한 계정에는 ${q.describe()}이 없었어요.$failed';
   }
   final n = r.mails.length;
   final count = r.total > n ? '${r.total}건 중 최근 $n건을' : '$n건';

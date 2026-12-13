@@ -77,6 +77,7 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       total: found.fold(0, (n, r) => r.tooMany ? n : n + r.total),
       tooMany: found.any((r) => r.tooMany),
       failed: failed,
+      accounts: accounts.length,
     );
   }
 
