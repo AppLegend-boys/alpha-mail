@@ -27,6 +27,15 @@ void main() {
     expect(q.aroundDaysAgo, isNull);
     expect(q.newerThanDays, isNull);
     expect(q.keywords, ['a', 'b', 'c']);
+    // Past ten years is a mis-hearing; a huge one would break the dates.
+    final far = MailQuery.fromJson({
+      'olderThanDays': 1e12,
+      'newerThanDays': 3651,
+      'aroundDaysAgo': 3650,
+    });
+    expect(far.olderThanDays, isNull);
+    expect(far.newerThanDays, isNull);
+    expect(far.aroundDaysAgo, 3650);
   });
 
   test('a query with no usable condition is empty', () {

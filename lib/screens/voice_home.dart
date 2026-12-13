@@ -251,7 +251,6 @@ class _VoiceHomeState extends State<VoiceHome> {
     });
   }
 
-  /// The big mic: asks whether to read the unread mail, then listens.
   /// No unread mail: with Gemma there is still a search to ask for.
   Future<void> _noUnread(int run) async {
     _gemma = await Summarizer.instance.installed;
@@ -273,6 +272,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _listen(run);
   }
 
+  /// The big mic: asks whether to read the unread mail, then listens.
   Future<void> _ask() async {
     final run = ++_run;
     if (widget.inbox.toRead.isEmpty) {
@@ -442,19 +442,24 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!reading) await _stopMic();
     if (!mounted) return;
     VoiceIntent? intent;
+    // After a search "두 번째 읽어 줘" picks from what it found.
+    final found = _found;
     // Unread first, then the ones read in this talk, for "처음부터".
     final unread = widget.inbox.toRead.take(_listMax).toList();
-    final listed = [
-      ...unread,
-      ..._all.where((m) => !unread.contains(m)),
-    ].take(_listMax).toList();
+    final listed =
+        found ??
+        [
+          ...unread,
+          ..._all.where((m) => !unread.contains(m)),
+        ].take(_listMax).toList();
     try {
       intent = parseIntent(
         await Summarizer.instance.complete(
           intentPrompt(
             said,
             mails: listed,
-            unread: unread.length,
+            // Found mails may be read already, but were asked for.
+            unread: found?.length ?? unread.length,
             reading: reading,
             now: DateTime.now(),
             senders: {
@@ -474,7 +479,6 @@ class _VoiceHomeState extends State<VoiceHome> {
         _quit();
       case IntentAction.read:
         // After a search, "읽어 줘" reads what it found.
-        final found = _found;
         _found = null;
         _startReading(switch (intent!.mails) {
           final picked? => pickMails(listed, picked),
@@ -759,7 +763,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// The mail before this one, or this one again from the start.
   void _previous() {
     if (_index > 0) _index--;
-    _readMail(next: true);
+    // Not next: going back is no run of one sender, nor "이어서".
+    _readMail();
   }
 
   Future<void> _finish() async {

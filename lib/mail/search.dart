@@ -16,7 +16,8 @@ class MailQuery {
 
   /// Reads Gemma's JSON, dropping anything that isn't usable.
   factory MailQuery.fromJson(Map<String, dynamic> json) {
-    int? days(Object? v) => v is num && v > 0 ? v.toInt() : null;
+    // Past ten years is a mis-hearing, and a huge count breaks the dates.
+    int? days(Object? v) => v is num && v > 0 && v <= 3650 ? v.toInt() : null;
     final from = json['from'];
     final words = json['keywords'];
     return MailQuery(

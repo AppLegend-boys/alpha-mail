@@ -421,7 +421,8 @@ String spokenIntro(
   DateTime? date,
   DateTime? now,
 }) {
-  final name = spokenSender(from);
+  // An empty address would leave no last syllable for the particle.
+  final name = spokenSender(from.trim().isEmpty ? '보낸 사람 없음' : from);
   final last = name.runes.last;
   // A syllable with a final consonant takes 이, otherwise 가.
   final g = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 == 0

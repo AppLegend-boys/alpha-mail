@@ -26,6 +26,7 @@ void main() {
     );
     expect(spokenIntro(from, '빌드 실패', streak: 1), '이번에도 깃허브 봇이 보냈네요.\n빌드 실패.');
     expect(spokenIntro('네이버', '안내', streak: 2), '또 네이버가 보냈습니다.\n안내.');
+    expect(spokenIntro('', '안내'), '보낸 사람 없음이 보냈어요.\n안내.');
   });
 }
 
