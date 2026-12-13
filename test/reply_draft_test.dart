@@ -11,7 +11,8 @@ import 'package:alpha_mail/voice/reply_draft.dart';
 void main() {
   test('a draft with blanks is split from its questions', () {
     final d = parseReplyDraft(
-        '안녕하세요. [시간]까지 보내 드리겠습니다.\n===\n[시간] 몇 시까지라고 할까요?');
+      '안녕하세요. [시간]까지 보내 드리겠습니다.\n===\n[시간] 몇 시까지라고 할까요?',
+    );
     expect(d?.text, '안녕하세요. [시간]까지 보내 드리겠습니다.');
     expect(d?.blanks.length, 1);
     expect(d?.blanks.first.label, '시간');
@@ -30,10 +31,8 @@ void main() {
     expect(cleanAnswer('오전 열 시예요.'), '오전 열 시');
     expect(cleanAnswer('내일이요'), '내일');
     expect(cleanAnswer('[급해요]'), '급해');
-    expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시까지요'),
-        '세 시까지 드리겠습니다.');
-    expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시요'),
-        '세 시까지 드리겠습니다.');
+    expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시까지요'), '세 시까지 드리겠습니다.');
+    expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시요'), '세 시까지 드리겠습니다.');
     expect(hasBlank('안녕하세요 [시간]'), isTrue);
     expect(hasBlank('안녕하세요'), isFalse);
   });
@@ -48,39 +47,62 @@ void main() {
     final p = replyPrompt(mail, '좋아요', tone: '단정한 말투');
     expect(p, contains('단정한 말투'));
     expect(p, contains('좋아요'));
-    final q = replyPrompt(mail, '짧게',
-        tone: 't', previous: const ReplyDraft(text: '이전 초안', blanks: []));
+    final q = replyPrompt(
+      mail,
+      '짧게',
+      tone: 't',
+      previous: const ReplyDraft(text: '이전 초안', blanks: []),
+    );
     expect(q, contains('이전 초안'));
+    expect(p, contains('서명이나 보내는 사람의 이름은 쓰지 마세요.'));
+    expect(p, isNot(contains('숫자, 이름')));
+    expect(p, contains('사용자: "내일 보낼게요"'));
+    expect(p, contains('[시간] 몇 시까지라고 할까요?'));
+    expect(p, contains('사용자: "확인했어요"'));
   });
 
-  test('a tone note must be one short line with no address, link or number', () {
-    expect(toneNoteProblem('짧고 단정한 ~드립니다 체, 인사는 안녕하세요로 시작'), isNull);
-    for (final bad in [
-      '',
-      'ㄱ' * 101,
-      'hong@naver.com으로 써요',
-      'https://x.com 말투',
-      '3시에 쓰는 말투',
-    ]) {
-      expect(toneNoteProblem(bad), isNotNull, reason: bad);
-    }
-    expect(toneNoteProblem('ㄱ' * 100), isNull);
-  });
+  test(
+    'a tone note must be one short line with no address, link or number',
+    () {
+      expect(toneNoteProblem('짧고 단정한 ~드립니다 체, 인사는 안녕하세요로 시작'), isNull);
+      for (final bad in [
+        '',
+        'ㄱ' * 101,
+        'hong@naver.com으로 써요',
+        'https://x.com 말투',
+        '3시에 쓰는 말투',
+      ]) {
+        expect(toneNoteProblem(bad), isNotNull, reason: bad);
+      }
+      expect(toneNoteProblem('ㄱ' * 100), isNull);
+    },
+  );
 
   test('the tone is the saved note only when "past" has one', () {
     expect(toneFor(const AppSettings()), neatTone);
     expect(
-        toneFor(const AppSettings(replyTone: 'past', replyToneNote: '짧고 단정함')),
-        '짧고 단정함');
+      toneFor(const AppSettings(replyTone: 'past', replyToneNote: '짧고 단정함')),
+      '짧고 단정함',
+    );
     expect(toneFor(const AppSettings(replyTone: 'past')), neatTone);
-    expect(toneFor(const AppSettings(replyTone: 'neat', replyToneNote: 'x')),
-        neatTone);
+    expect(
+      toneFor(const AppSettings(replyTone: 'neat', replyToneNote: 'x')),
+      neatTone,
+    );
   });
 
   test('the tone settings round-trip and old files read as ask/null', () {
-    final s = AppSettings.fromJson(jsonDecode(jsonEncode(
-        const AppSettings(replyTone: 'past', replyToneNote: '단정함').toJson()))
-        as Map<String, dynamic>);
+    final s = AppSettings.fromJson(
+      jsonDecode(
+            jsonEncode(
+              const AppSettings(
+                replyTone: 'past',
+                replyToneNote: '단정함',
+              ).toJson(),
+            ),
+          )
+          as Map<String, dynamic>,
+    );
     expect(s.replyTone, 'past');
     expect(s.replyToneNote, '단정함');
     final old = AppSettings.fromJson({'listSize': 10});
@@ -117,8 +139,17 @@ void main() {
   });
 
   test('withDraft changes only the draft', () {
-    const m = Mail('보낸이', '제목', '본문', '1분', '',
-        address: 'a@b.c', senderAddress: 'a@b.c', uid: 3, messageId: '<x>');
+    const m = Mail(
+      '보낸이',
+      '제목',
+      '본문',
+      '1분',
+      '',
+      address: 'a@b.c',
+      senderAddress: 'a@b.c',
+      uid: 3,
+      messageId: '<x>',
+    );
     final d = m.withDraft('x');
     expect(d.draft, 'x');
     expect(
@@ -128,7 +159,16 @@ void main() {
   });
 
   test('a tone answer picks neat or past, or nothing when unclear', () {
-    for (final s in ['1', '1번', '일 번', '첫 번째', '첫째요', '단정', '단정한 말투로 해 줘', '하나']) {
+    for (final s in [
+      '1',
+      '1번',
+      '일 번',
+      '첫 번째',
+      '첫째요',
+      '단정',
+      '단정한 말투로 해 줘',
+      '하나',
+    ]) {
       expect(parseToneChoice(s), 'neat', reason: s);
     }
     for (final s in ['2', '2번이요', '이 번', '두 번째', '둘째', '전에', '전에 보낸 메일 말투']) {
@@ -140,7 +180,15 @@ void main() {
   });
 
   test('"몰라" and "나중에" said alone give up a blank', () {
-    for (final s in ['몰라', '몰라요', '모르겠어', '잘 모르겠어요.', '모르겠습니다', '나중에', '나중에요']) {
+    for (final s in [
+      '몰라',
+      '몰라요',
+      '모르겠어',
+      '잘 모르겠어요.',
+      '모르겠습니다',
+      '나중에',
+      '나중에요',
+    ]) {
       expect(isDontKnow(s), isTrue, reason: s);
     }
     for (final s in ['세 시', '나중에 다시 드릴게요', '모레요', '']) {
@@ -155,5 +203,30 @@ void main() {
 
   test('an answer cleaned to nothing is empty', () {
     expect(cleanAnswer('요'), '');
+  });
+
+  test('question lines may carry list bullets', () {
+    for (final q in [
+      '- [시간] 몇 시?',
+      '* [시간] 몇 시?',
+      '• [시간] 몇 시?',
+      '1. [시간] 몇 시?',
+      '1) [시간] 몇 시?',
+    ]) {
+      final d = parseReplyDraft('[시간]까지 보내겠습니다.\n===\n$q');
+      expect(d?.blanks.single, const Blank('시간', '몇 시?'), reason: q);
+    }
+    expect(parseReplyDraft('[시간]까지\n===\n- '), isNull);
+    expect(parseReplyDraft('내일 보내겠습니다\n===\n- [시간] 몇 시?'), isNull);
+    expect(parseReplyDraft('[시간]까지\n===\n- [시간] 몇 시?\n1. [시간] 언제?'), isNull);
+  });
+
+  test('a filler sound is no answer', () {
+    for (final s in ['음', '어', '으음', '음…', '그', '음...']) {
+      expect(isFiller(s), isTrue, reason: s);
+    }
+    for (final s in ['열 시', '내일', '어제', '세 시']) {
+      expect(isFiller(s), isFalse, reason: s);
+    }
   });
 }

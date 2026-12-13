@@ -357,7 +357,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             MenuRow(
               '답장 말투',
-              _toneNames[_settings.replyTone] ?? _toneNames['ask']!,
+              switch ((_settings.replyTone, _settings.replyToneNote)) {
+                // The kept note is shown, so it's plain what was saved.
+                ('past', final note?) =>
+                  '${_toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
+                _ => _toneNames[_settings.replyTone] ?? _toneNames['ask']!,
+              },
               icon: Icons.edit_note_rounded,
               onTap: _pickTone,
             ),

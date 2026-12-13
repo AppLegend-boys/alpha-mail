@@ -1100,7 +1100,10 @@ class _VoiceHomeState extends State<VoiceHome> {
       // Back from compose the pill must work: idle -> _tapMic -> _ask().
       _run++;
       setState(() => _step = VoiceStep.idle);
-      return widget.onReply(_replyTo!);
+      // What was said goes along, so it isn't lost.
+      return said.trim().isEmpty
+          ? widget.onReply(_replyTo!)
+          : widget.onReplyDraft(_replyTo!, said.trim(), const []);
     }
     _draftText = draft.text;
     _blanks = draft.blanks;
@@ -1159,8 +1162,8 @@ class _VoiceHomeState extends State<VoiceHome> {
     final said = _s.heard.trim();
     if (said.isNotEmpty) setState(() => _say(said, mine: true));
     if (isDontKnow(said)) return _handOver('작성 화면에서 마저 채워 주세요.');
-    // "요" alone cleans to nothing: a miss, never an empty fill.
-    if (cleanAnswer(said).isEmpty) {
+    // "요" alone cleans to nothing, "음" is a hesitation: a miss, never a fill.
+    if (cleanAnswer(said).isEmpty || isFiller(said)) {
       if (++_blankMisses >= 2) return _handOver('작성 화면에서 마저 채워 주세요.');
       return _askBlank(again: true);
     }

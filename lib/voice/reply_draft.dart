@@ -38,7 +38,10 @@ ReplyDraft? parseReplyDraft(String raw) {
   final blanks = <Blank>[];
   for (final line in (parts.length == 2 ? parts[1] : '').split('\n')) {
     if (line.trim().isEmpty) continue;
-    final m = RegExp(r'^\s*\[([^\[\]]+)\]\s*(\S.*)$').firstMatch(line);
+    // Small models may add a list bullet: "- ", "* ", "• ", "1. ", "1) ".
+    final m = RegExp(
+      r'^\s*(?:[-*•]|\d+[.)])?\s*\[([^\[\]]+)\]\s*(\S.*)$',
+    ).firstMatch(line);
     if (m == null) return null;
     blanks.add(Blank(m[1]!.trim(), m[2]!.trim()));
   }
@@ -97,3 +100,8 @@ String? parseToneChoice(String said) {
 bool isDontKnow(String said) => RegExp(
   r'^(잘)?(몰라|모르겠)(요|어|어요|네요|습니다)?$|^나중에(요|할게|할게요)?$',
 ).hasMatch(_tight(said));
+
+/// "음", "어", "으음…": a hesitation, not an answer.
+bool isFiller(String said) => RegExp(
+  r'^(으*음+|어+|으+|그+|에+|아+)$',
+).hasMatch(said.replaceAll(RegExp(r'[\s.!?,…]'), ''));
