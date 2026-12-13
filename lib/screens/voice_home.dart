@@ -11,6 +11,7 @@ import '../mail/search.dart';
 import '../mail/summary.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
+import '../voice/reply_draft.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
@@ -895,8 +896,16 @@ class _VoiceHomeState extends State<VoiceHome> {
       if (!mounted || run != _run) return;
       try {
         text = await Summarizer.instance.complete(
-          replyPrompt(_replyTo!, said, draft: previous),
+          replyPrompt(
+            _replyTo!,
+            said,
+            tone: '정중하고 단정한 존댓말, 짧은 문장',
+            previous: previous == null
+                ? null
+                : ReplyDraft(text: previous, blanks: const []),
+          ),
         );
+        text = parseReplyDraft(text)?.text ?? text;
       } catch (e) {
         debugPrint('Gemma could not write the reply: $e');
         text = '';
