@@ -163,6 +163,9 @@ class Reader {
   /// the next read; the model stays loaded.
   final voice = ValueNotifier(0);
 
+  /// The linked accounts' addresses, lower case: read as "나", not spelled out.
+  Set<String> ownAddresses = {};
+
   /// The loaded model, or why there is none. Kept once loaded.
   Future<(_TtsWorker?, String?)>? _loading;
 
@@ -219,7 +222,9 @@ class Reader {
   static const cut = 'cut';
 
   Future<void> _say(_TtsWorker worker, String text, int run, int sid) async {
-    final sentences = speechSentences(speakable(text)).toList();
+    final sentences = speechSentences(
+      speakable(text, own: ownAddresses),
+    ).toList();
     final dir = (await getTemporaryDirectory()).path;
     Future<(String, Duration)> voiced(String sentence) async {
       final path = '$dir/read-${_file++ % 2}.wav';
@@ -503,8 +508,10 @@ final _footer = RegExp(
 const _digits = ['공', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
 
 /// [text] as the phone's voice should hear it: links, symbols and emoji
-/// that it would spell out or name are dropped or put into words.
-String speakable(String text) {
+/// that it would spell out or name are dropped or put into words. An address
+/// can't be followed by ear: the user's own ([own], lower case) is "나", the
+/// "<address>" after a name in a header is dropped, any other is "이메일 주소".
+String speakable(String text, {Set<String> own = const {}}) {
   String digits(String n) =>
       [for (final c in n.split('')) _digits[int.parse(c)]].join();
   return text
@@ -517,10 +524,23 @@ String speakable(String text) {
         ),
         (m) => [...m[1]!.split('-'), ?m[2]].map(digits).join(', '),
       )
+      // The user's own address, with the 님 after it: "나에게". The particle
+      // after "나" changes: 으로, 은 and 을 become 로, 는 and 를.
       .replaceAllMapped(
-        RegExp(r'([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)'),
-        (m) => '${m[1]} 골뱅이 ${m[2]}',
+        RegExp(r'([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*(님)?(으로|은|을)?'),
+        (m) {
+          if (!own.contains(m[1]!.toLowerCase())) return m[0]!;
+          return '나${switch (m[3]) {
+            '으로' => '로',
+            '은' => '는',
+            '을' => '를',
+            _ => '',
+          }}';
+        },
       )
+      // A header's "박지훈 <jihoon@example.com>": the name is enough.
+      .replaceAll(RegExp(r'\s*<[^<>\s]+@[^<>\s]+>'), '')
+      .replaceAll(RegExp(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'), '이메일 주소')
       .replaceAllMapped(
         RegExp(r'(?<!\d)(20\d\d)[.\-/](\d{1,2})[.\-/](\d{1,2})\.?(?!\d)'),
         (m) => '${m[1]}년 ${int.parse(m[2]!)}월 ${int.parse(m[3]!)}일',

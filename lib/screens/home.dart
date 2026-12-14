@@ -90,6 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final state in [_speech, _downloads, _inbox]) {
       state.addListener(_rebuild);
     }
+    _inbox.addListener(_syncOwnAddresses);
     if (!isDesktop) {
       _bluetooth = Bluetooth.changes.listen((_) => _autoRun(), onError: (_) {});
       _lifecycle = AppLifecycleListener(onResume: _autoRun);
@@ -214,8 +215,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Hands the voice the user's addresses, so it says "나" for them.
+  void _syncOwnAddresses() => Reader.instance.ownAddresses = {
+    for (final a in _inbox.accounts) a.address.toLowerCase(),
+  };
+
   @override
   void dispose() {
+    _inbox.removeListener(_syncOwnAddresses);
     _bluetooth?.cancel();
     _lifecycle?.dispose();
     Reader.instance.speaking.removeListener(_keepAwake);
