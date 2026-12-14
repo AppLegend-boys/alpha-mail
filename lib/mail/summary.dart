@@ -7,6 +7,50 @@ import 'package:flutter_gemma/flutter_gemma.dart';
 
 import 'mail.dart';
 
+/// What of [text] the model reads: a short mail whole, and for a long one the
+/// start plus the end. Reading the input is most of the wait, but a request,
+/// amount or deadline often closes a long mail, so the end is kept too.
+String summaryBody(
+  String text, {
+  int max = 2500,
+  int head = 1500,
+  int tail = 1000,
+}) {
+  if (text.length <= max) return text;
+  return '${text.substring(0, head)}\n…(중간 생략)…\n'
+      '${text.substring(text.length - tail)}';
+}
+
+/// [text] without what the model must never say: digit runs that make no sense
+/// read aloud (order, phone and account numbers) and the unsubscribe or legal
+/// footer lines. The small model follows "leave it out" only now and then, so
+/// the app takes it out before the model sees it.
+// shortcut: a line that merely mentions 수신 거부 is dropped too; narrow this if
+// a real mail loses a sentence to it.
+String cleanForSummary(String text) {
+  final lines = [
+    for (final line in text.split('\n'))
+      if (!RegExp(
+        r'수신\s*거부|수신거부|정보통신망법|unsubscribe',
+        caseSensitive: false,
+      ).hasMatch(line))
+        line,
+  ];
+  // 9 or more digits, hyphens allowed: phone, account and order numbers.
+  // A date such as 2026-12-22 has 8, and an amount has commas, so both stay.
+  return lines.join('\n').replaceAllMapped(RegExp(r'\d[\d-]{7,}\d'), (m) {
+    final digits = m[0]!.replaceAll('-', '').length;
+    return digits >= 9 ? '' : m[0]!;
+  });
+}
+
+/// What the app says before the summary of advertising mail. The small model
+/// ignores an instruction for it, but the app already knows which mail is one.
+String summaryLabel(Mail mail) => switch (mailKind(mail)) {
+  MailKind.ad || MailKind.promo => '광고 메일이에요. ',
+  _ => '',
+};
+
 /// Summarises mail on the phone with Gemma 4 E2B on LiteRT-LM, on the GPU
 /// when it can. The model is downloaded once; mail never leaves the device.
 class Summarizer {
@@ -18,9 +62,9 @@ class Summarizer {
   static const _file = 'gemma-4-E2B-it.litertlm';
   static const sizeLabel = '2.6GB';
 
-  /// Longer bodies are cut: reading the input is most of the wait, and the
-  /// point of a mail is almost always near the top.
-  static const _maxBody = 2500;
+  /// `--dart-define=SUMMARY_CPU=true` for emulators, which have no OpenCL: the
+  /// GPU model opens there but fails when it starts writing.
+  static const _forceCpu = bool.fromEnvironment('SUMMARY_CPU');
 
   /// Download percentage while the model is being fetched, else null.
   final progress = ValueNotifier<int?>(null);
@@ -148,7 +192,9 @@ class Summarizer {
     try {
       model = await FlutterGemma.getActiveModel(
         maxTokens: 4096,
-        preferredBackend: PreferredBackend.gpu,
+        preferredBackend: _forceCpu
+            ? PreferredBackend.cpu
+            : PreferredBackend.gpu,
       );
     } catch (e) {
       debugPrint('GPU model failed, using CPU: $e');
@@ -184,11 +230,11 @@ class Summarizer {
       await for (final response in chat.generateChatResponseAsync()) {
         if (response is TextResponse) {
           text += response.token;
-          yield text.trim();
+          yield '${summaryLabel(mail)}${text.trim()}';
         }
       }
       finished = true;
-      _done[key] = text.trim();
+      _done[key] = '${summaryLabel(mail)}${text.trim()}';
     } finally {
       // Left the screen mid-summary: stop so the next one isn't kept waiting.
       if (!finished) await chat?.stopGeneration().catchError((_) {});
@@ -223,14 +269,15 @@ class Summarizer {
 
   static String _prompt(Mail mail) {
     // Links mean nothing read aloud and cost tokens, so the model never sees them.
-    final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
-    final body = text.length > _maxBody
-        ? '${text.substring(0, _maxBody)}…'
-        : text;
+    final text = cleanForSummary(
+      mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), ''),
+    );
+    final body = summaryBody(text);
     return '다음 메일을 한국어 2~3문장으로 요약해 주세요. '
         '소리 내어 읽어 줄 글이니 목록 기호나 마크다운 없이 자연스러운 문장으로 쓰고, '
         '누가 보냈는지, 왜 보냈는지, 핵심 내용 순서로 써 주세요. '
-        '날짜·마감·금액이 있으면 꼭 넣고, 링크·웹 주소·수신 거부 안내는 빼 주세요.\n\n'
+        '날짜·마감·금액이 있으면 꼭 넣고, 메일 끝에 있는 요청과 마감도 빠뜨리지 마세요. '
+        '링크와 웹 주소는 빼 주세요.\n\n'
         '보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
   }
 }
