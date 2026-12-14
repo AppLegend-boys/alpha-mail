@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
+import 'package:alpha_mail/screens/my_info.dart';
 import 'package:alpha_mail/screens/onboarding.dart';
 import 'package:alpha_mail/screens/settings.dart';
 import 'package:flutter/material.dart';
@@ -201,6 +202,60 @@ void main() {
       find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
     );
     expect(chip.onSelected, isNull);
+  });
+  Future<void> pumpSettings(WidgetTester tester, AppSettings settings) {
+    saved = [];
+    return tester.pumpWidget(
+      MaterialApp(
+        home: SettingsScreen(
+          from: const [],
+          accounts: const [],
+          settings: settings,
+          onChanged: saved.add,
+          accountsScreen: (_) => const SizedBox(),
+          voiceScreen: (_) => const SizedBox(),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('설정의 "내 정보" 부제: 성명이 있으면 성명, 없으면 "아직 없어요"', (tester) async {
+    await pumpSettings(tester, const AppSettings(fullName: '박건우'));
+    expect(find.text('내 정보'), findsOneWidget);
+    expect(find.text('박건우'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // a fresh State for the next one
+    await pumpSettings(tester, const AppSettings());
+    expect(find.text('아직 없어요'), findsOneWidget);
+  });
+
+  testWidgets('내 정보에서 성명을 바꾸면 나머지는 그대로 저장, 지우면 빈 문자열', (tester) async {
+    await pumpSettings(
+      tester,
+      const AppSettings(fullName: '박건우', affiliation: '경영지원팀'),
+    );
+    await tester.tap(find.text('내 정보'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '박서준');
+    expect(saved.last.fullName, '박서준');
+    expect(saved.last.affiliation, '경영지원팀');
+    await tester.enterText(find.byType(TextField).first, '');
+    expect(saved.last.fullName, '');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('내 정보에서 연락처만 넣으면 서명 스위치는 꺼진 채', (tester) async {
+    AppSettings? last;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MyInfoScreen(
+          settings: const AppSettings(),
+          onChanged: (s) => last = s,
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField).at(2), '010-1234-5678');
+    expect(last!.phone, '010-1234-5678');
+    expect(last!.phoneInSignature, isFalse);
   });
 }
 

@@ -10,6 +10,7 @@ import '../mail/mail_account.dart';
 import '../mail/tone.dart';
 import '../widgets.dart';
 import 'help.dart';
+import 'my_info.dart';
 
 /// Choices from 앱 설정, kept in a JSON file in the app's support folder.
 class AppSettings {
@@ -438,6 +439,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (on) _explainClosedLaunch();
                 },
               ),
+            ),
+            MenuRow(
+              '내 정보',
+              _settings.fullName.isEmpty ? '아직 없어요' : _settings.fullName,
+              icon: Icons.person_outline_rounded,
+              onTap: () =>
+                  _open(MyInfoScreen(settings: _settings, onChanged: _set)),
             ),
             MenuRow(
               '답장 말투',
