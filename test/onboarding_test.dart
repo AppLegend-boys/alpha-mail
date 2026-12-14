@@ -188,6 +188,20 @@ void main() {
     );
     expect(chip.onSelected, isNotNull);
   });
+  testWidgets('요약 확인이 실패해도 단계가 그려지고 "전에 보낸 메일 말투"는 못 고름', (tester) async {
+    await pumpOnboarding(
+      tester,
+      accounts: [MailAccount('me', 'pw')],
+      summaryReady: () async => throw StateError('no'),
+    );
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
+    );
+    expect(chip.onSelected, isNull);
+  });
 }
 
 /// Its sent mail never arrives until [wait] completes, so the 말투 note stays busy.

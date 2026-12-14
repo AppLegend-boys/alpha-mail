@@ -214,9 +214,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   @override
   void initState() {
     super.initState();
+    // A failing check just leaves 'past' hidden.
     widget.summaryReady().then((ready) {
       if (mounted) setState(() => _summaryReady = ready);
-    });
+    }, onError: (_) {});
   }
 
   void _set(AppSettings s) => setState(() => _settings = s);
