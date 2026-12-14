@@ -410,6 +410,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (problem != null) {
       showProblem(context, problem);
     }
+    // A new session starts [heard] over, so the same sentence is new again.
+    _judged = '';
     await _speech.toggleListening();
   }
 
@@ -997,6 +999,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           speech: _speech,
                         ),
                       ),
+                      onReplyDraft: (mail, draft, blanks) => _push(
+                        ComposeScreen(
+                          from: [homeLabel],
+                          mail: mail.withDraft(draft),
+                          accounts: _inbox.accounts,
+                          speech: _speech,
+                          blanks: blanks,
+                        ),
+                      ),
+                      settings: _settings,
+                      onSaveSettings: _saveSettings,
                       onSettings: _openSettings,
                       onConnect: _openConnect,
                     )

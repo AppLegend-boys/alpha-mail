@@ -385,7 +385,8 @@ class _BriefingScreenState extends State<BriefingScreen>
       setState(() => _index--);
       _markShown();
     }
-    _read(next: true);
+    // Not next: going back is no run of one sender, nor "이어서".
+    _read();
   }
 
   /// Hands-free reading: on to the next mail, or says it's done.

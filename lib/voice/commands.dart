@@ -6,6 +6,7 @@ import '../mail/mail.dart';
 import '../mail/search.dart';
 import '../mail/summary.dart';
 import '../screens/mail_view.dart' show isPreviousCommand, isSkipCommand, tight;
+import 'reply_draft.dart';
 
 /// The few words the voice home takes on its own, without asking Gemma:
 /// the ones that can't wait for it, and the ones a mail going out must
@@ -28,7 +29,9 @@ Quick? quickCommand(String said, {bool confirming = false}) {
   return null;
 }
 
-final _stop = RegExp(r'그만|멈춰');
+// Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
+// or "그만두기로" in it must not stop the reading.
+final _stop = RegExp(r'^(그만|멈춰)(해|해요|해줘|요|줘|읽어|읽어줘|읽어요)?[.!?]?$');
 RegExp _bare(String word) => RegExp('^$word(요|해|해줘|줘)?[.!?]?\$');
 
 /// What Gemma understood a sentence to ask for.
@@ -167,18 +170,36 @@ String intentPrompt(
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-/// Asks Gemma for the reply text to [mail] from what the user [said], or
-/// for [draft] changed the way they asked.
-String replyPrompt(Mail mail, String said, {String? draft}) {
+/// Asks Gemma for a business reply to [mail] from what the user [said], in
+/// [tone], with a `[blank]` and a question for each fact not said; or, with
+/// [previous], for that draft changed the way the user asked.
+String replyPrompt(
+  Mail mail,
+  String said, {
+  required String tone,
+  ReplyDraft? previous,
+}) {
   final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
   final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
-  final ask = draft == null
+  final ask = previous == null
       ? '사용자가 답장으로 하고 싶은 말: $said\n'
-      : '지금 답장 초안:\n$draft\n\n사용자가 이렇게 고쳐 달래요: $said\n';
-  return '받은 메일에 보낼 답장 본문만 한국어로 써 주세요. '
-      '인사로 시작하는 존댓말로, 받은 메일의 말투에 맞추고, '
-      '사용자가 말한 내용만 담아 짧게 써 주세요. '
-      '마크다운, 제목, 따옴표, 설명은 쓰지 마세요.\n\n'
+      : '지금 답장 초안:\n${previous.text}\n\n사용자가 이렇게 고쳐 달래요: $said\n'
+            '이미 채워진 값은 그대로 두고, 새 빈칸은 만들지 마세요.\n';
+  return '받은 메일에 보낼 답장 본문을 한국어로 써 주세요. '
+      '말투: $tone. 인사로 시작해 마무리 인사로 끝나는 비즈니스 답장으로, '
+      '사용자가 한 말을 풀어서 쓰세요. '
+      '사용자가 말하지 않은 사실(시간, 날짜, 숫자 등)은 지어내지 말고 '
+      '[시간]처럼 대괄호 한 덩어리 빈칸으로 두세요. '
+      '서명이나 보내는 사람의 이름은 쓰지 마세요. '
+      '사용자의 말이 받은 메일의 제안에 대한 답일 때만 그 제안을 되받아 쓰세요. '
+      '마크다운, 제목, 따옴표, 설명은 쓰지 마세요.\n'
+      '출력 형식: 본문, 그다음 줄에 ===만 쓰고, 빈칸마다 한 줄씩 '
+      '"[라벨] 질문"을 쓰세요. 빈칸이 없으면 ===와 질문은 쓰지 마세요.\n'
+      '예 1) 사용자: "내일 보낼게요"\n'
+      '안녕하세요. 내일 [시간]까지 보내 드리겠습니다. 감사합니다.\n===\n'
+      '[시간] 몇 시까지라고 할까요?\n'
+      '예 2) 사용자: "확인했어요"\n'
+      '안녕하세요. 보내 주신 메일 잘 확인했습니다. 감사합니다.\n\n'
       '$ask\n'
       '받은 메일\n보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
 }
@@ -219,7 +240,9 @@ String? draftProblem(String text) {
   if (t.contains(RegExp(r'\*\*|`|^#', multiLine: true))) return '마크다운';
   if (RegExp(r'^(초안|답장)\s*:').hasMatch(t)) return '머리말';
   // Addresses and links are Latin by nature; they don't make a draft foreign.
-  final words = t.replaceAll(RegExp(r'\S+@\S+\.[A-Za-z]+|https?://\S+'), '');
+  final words = t
+      .replaceAll(RegExp(r'\[[^\[\]\n]+\]'), '')
+      .replaceAll(RegExp(r'\S+@\S+\.[A-Za-z]+|https?://\S+'), '');
   final ko = RegExp(r'[가-힣]').allMatches(words).length;
   final en = RegExp(r'[A-Za-z]').allMatches(words).length;
   if (ko == 0 || ko * 2 < ko + en) return '한글이 아님';

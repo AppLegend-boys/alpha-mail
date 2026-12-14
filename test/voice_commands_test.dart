@@ -25,6 +25,16 @@ void main() {
     },
   );
 
+  test('stop only as a short command, not inside mail text read aloud', () {
+    for (final said in ['그만해', '그만 읽어 줘', '멈춰 줘', '그만.', '멈춰요']) {
+      expect(quickCommand(said), Quick.stop, reason: said);
+    }
+    // The mic hears the mail being read; these must not cut it off.
+    expect(quickCommand('그만큼 바빴어요'), isNull);
+    expect(quickCommand('일을 그만두기로 했습니다'), isNull);
+    expect(quickCommand('기계가 멈춰 있었어요'), isNull);
+  });
+
   test('parseIntent reads the JSON and refuses anything else', () {
     final i = parseIntent('네! {"action":"read","mails":[2,0,"x",2]}')!;
     expect(i.action, IntentAction.read);

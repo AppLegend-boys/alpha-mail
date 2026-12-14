@@ -27,6 +27,15 @@ void main() {
     expect(q.aroundDaysAgo, isNull);
     expect(q.newerThanDays, isNull);
     expect(q.keywords, ['a', 'b', 'c']);
+    // Past ten years is a mis-hearing; a huge one would break the dates.
+    final far = MailQuery.fromJson({
+      'olderThanDays': 1e12,
+      'newerThanDays': 3651,
+      'aroundDaysAgo': 3650,
+    });
+    expect(far.olderThanDays, isNull);
+    expect(far.newerThanDays, isNull);
+    expect(far.aroundDaysAgo, 3650);
   });
 
   test('a query with no usable condition is empty', () {
@@ -132,11 +141,13 @@ void main() {
     int? total,
     bool tooMany = false,
     List<String> failed = const [],
+    int? accounts,
   }) => (
     mails: mails,
     total: total ?? mails.length,
     tooMany: tooMany,
     failed: failed,
+    accounts: accounts ?? failed.length + 1,
   );
 
   test('searchReply says the true count and what was left out', () {
@@ -158,17 +169,46 @@ void main() {
     );
   });
 
-  test('searchReply names the search when nothing was found, even if a '
-      'server failed', () {
+  test('searchReply names the search when nothing was found', () {
     const q = MailQuery(from: '김민지', aroundDaysAgo: 30);
     expect(searchReply(found(), q), '김민지 님이 보낸 30일 전쯤의 메일은 없었어요.');
     expect(
-      searchReply(found(failed: ['a@naver.com']), q),
-      '김민지 님이 보낸 30일 전쯤의 메일은 없었어요. 한 계정은 확인하지 못했어요.',
-    );
-    expect(
       searchReply(found(tooMany: true), q),
       '후보가 너무 많아요. 보낸 사람이나 기간을 더 말해 주세요.',
+    );
+  });
+
+  test('searchReply does not call mail missing from accounts it could not '
+      'search', () {
+    const q = MailQuery(from: '김민지', aroundDaysAgo: 30);
+    // The only account failed: nothing was searched at all.
+    expect(
+      searchReply(found(failed: ['a@naver.com'], accounts: 1), q),
+      '계정에 연결하지 못해 메일을 찾지 못했어요.',
+    );
+    expect(
+      searchReply(
+        found(failed: ['a@naver.com', 'b@gmail.com'], accounts: 2),
+        q,
+      ),
+      '계정에 연결하지 못해 메일을 찾지 못했어요.',
+    );
+    // Some failed: only the others are known to have none.
+    expect(
+      searchReply(found(failed: ['a@naver.com'], accounts: 3), q),
+      '확인한 계정에는 김민지 님이 보낸 30일 전쯤의 메일이 없었어요. 한 계정은 확인하지 못했어요.',
+    );
+    expect(
+      searchReply(
+        found(failed: ['a@naver.com', 'b@gmail.com'], accounts: 3),
+        q,
+      ),
+      '확인한 계정에는 김민지 님이 보낸 30일 전쯤의 메일이 없었어요. 2개 계정은 확인하지 못했어요.',
+    );
+    final one = [at('a', null)];
+    expect(
+      searchReply(found(mails: one, failed: ['a', 'b'], accounts: 3), q),
+      '1건 찾았어요. 2개 계정은 확인하지 못했어요. 읽어 드릴까요?',
     );
   });
 }

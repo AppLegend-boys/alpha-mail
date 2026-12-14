@@ -9,13 +9,16 @@ import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
 import '../mail/search.dart';
 import '../mail/summary.dart';
+import '../mail/tone.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
+import '../voice/reply_draft.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
 import 'help.dart';
 import 'mail_view.dart';
+import 'settings.dart';
 
 /// What the voice home is doing; everything but [idle] is the chat (B).
 enum VoiceStep {
@@ -28,9 +31,12 @@ enum VoiceStep {
   waiting,
   done,
   failed,
-  // A spoken reply: what to say, Gemma writing it, "보낼까요?", sending.
+  // A spoken reply: the tone the first time, what to say, Gemma writing
+  // it, each blank asked, "보낼까요?", sending.
+  toning,
   dictating,
   drafting,
+  filling,
   confirming,
   sending,
 }
@@ -57,7 +63,9 @@ enum VoiceStep {
         ),
         VoiceStep.bundle => ('하나씩 들을까요?', '“네” 또는 “아니요”'),
         VoiceStep.dictating => ('듣고 있어요', '말을 마치면 잠깐 기다려 주세요'),
+        VoiceStep.toning => ('말투를 골라 주세요', '“단정” 또는 “전에”'),
         VoiceStep.drafting => ('답장 쓰는 중', '잠시만요'),
+        VoiceStep.filling => ('빈칸 채우는 중', '“몰라” 하면 작성 화면으로'),
         VoiceStep.confirming => ('보낼까요?', '“보내”, “다시”, “취소”'),
         VoiceStep.sending => ('보내는 중', '잠시만요'),
         VoiceStep.done => ('다 읽었어요', '눌러서 다시 말하기'),
@@ -81,6 +89,9 @@ class VoiceHome extends StatefulWidget {
     required this.onOpenMail,
     required this.onCompose,
     required this.onReply,
+    required this.onReplyDraft,
+    required this.settings,
+    required this.onSaveSettings,
     required this.onSettings,
     required this.onConnect,
   });
@@ -103,6 +114,14 @@ class VoiceHome extends StatefulWidget {
   final VoidCallback onOpenMail;
   final VoidCallback onCompose;
   final void Function(Mail) onReply;
+
+  /// Opens compose with a drafted reply and the blanks left in it.
+  final void Function(Mail mail, String draft, List<String> blanks)
+  onReplyDraft;
+
+  /// For the reply tone, asked and saved the first time a reply is drafted.
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onSaveSettings;
   final VoidCallback onSettings;
   final VoidCallback onConnect;
 
@@ -171,6 +190,17 @@ class _VoiceHomeState extends State<VoiceHome> {
   Mail? _replyTo;
   String _draftText = '';
 
+  /// What came along with "답장해 줘", kept while the tone is asked.
+  String? _content;
+
+  /// The tone just picked, until [VoiceHome.settings] comes back with it.
+  String? _tone;
+
+  /// Blanks of the draft still to ask, in order, and how many answers to
+  /// the one asked now made no sense.
+  List<Blank> _blanks = const [];
+  int _blankMisses = 0;
+
   /// The latest sentence sent to Gemma; older answers still queued are
   /// dropped.
   int _thought = 0;
@@ -200,6 +230,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   void didUpdateWidget(VoiceHome old) {
     super.didUpdateWidget(old);
     if (widget.autoAsks != old.autoAsks && _step == VoiceStep.idle) _ask();
+    if (widget.settings != old.settings) _tone = null;
   }
 
   @override
@@ -251,7 +282,6 @@ class _VoiceHomeState extends State<VoiceHome> {
     });
   }
 
-  /// The big mic: asks whether to read the unread mail, then listens.
   /// No unread mail: with Gemma there is still a search to ask for.
   Future<void> _noUnread(int run) async {
     _gemma = await Summarizer.instance.installed;
@@ -273,6 +303,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _listen(run);
   }
 
+  /// The big mic: asks whether to read the unread mail, then listens.
   Future<void> _ask() async {
     final run = ++_run;
     if (widget.inbox.toRead.isEmpty) {
@@ -354,12 +385,39 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (said.isEmpty) {
       // Still being written down: the reply isn't over yet.
       if (_step == VoiceStep.dictating) _waitForReply(_replyPause);
+      if (_step == VoiceStep.filling && _s.listening && !_paused) {
+        _waitForAnswer(_replyPause);
+      }
       return;
     }
     if (_step == VoiceStep.dictating) {
       if (quickCommand(said) == Quick.stop) return _quit();
       // Sentences add up in [heard] until a pause ends the reply.
       return _waitForReply(_replyPause);
+    }
+    if (_step == VoiceStep.filling) {
+      if (!_s.listening || _paused) return;
+      // A bare "보내" or "다시" here is dropped: it must not send a draft
+      // with a blank, nor be written into it as the answer.
+      return switch (quickCommand(said, confirming: true)) {
+        Quick.stop => _quit(),
+        Quick.cancel => _cancelReply(),
+        Quick.send || Quick.again => _s.clear(),
+        _ => _waitForAnswer(_replyPause),
+      };
+    }
+    if (_step == VoiceStep.toning) {
+      if (!_s.listening || _paused || !_answering) return;
+      _s.clear();
+      final quick = quickCommand(said, confirming: true);
+      // "보내"/"다시" are no tone answer: dropped, the question still waits.
+      if (quick == Quick.send || quick == Quick.again) return;
+      setState(() => _say(said, mine: true));
+      return switch (quick) {
+        Quick.stop => _quit(),
+        Quick.cancel => _cancelReply(),
+        _ => _toneAnswer(said),
+      };
     }
     if (_step == VoiceStep.confirming) {
       if (!_s.listening || _paused) return;
@@ -442,19 +500,24 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!reading) await _stopMic();
     if (!mounted) return;
     VoiceIntent? intent;
+    // After a search "두 번째 읽어 줘" picks from what it found.
+    final found = _found;
     // Unread first, then the ones read in this talk, for "처음부터".
     final unread = widget.inbox.toRead.take(_listMax).toList();
-    final listed = [
-      ...unread,
-      ..._all.where((m) => !unread.contains(m)),
-    ].take(_listMax).toList();
+    final listed =
+        found ??
+        [
+          ...unread,
+          ..._all.where((m) => !unread.contains(m)),
+        ].take(_listMax).toList();
     try {
       intent = parseIntent(
         await Summarizer.instance.complete(
           intentPrompt(
             said,
             mails: listed,
-            unread: unread.length,
+            // Found mails may be read already, but were asked for.
+            unread: found?.length ?? unread.length,
             reading: reading,
             now: DateTime.now(),
             senders: {
@@ -474,7 +537,6 @@ class _VoiceHomeState extends State<VoiceHome> {
         _quit();
       case IntentAction.read:
         // After a search, "읽어 줘" reads what it found.
-        final found = _found;
         _found = null;
         _startReading(switch (intent!.mails) {
           final picked? => pickMails(listed, picked),
@@ -759,7 +821,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// The mail before this one, or this one again from the start.
   void _previous() {
     if (_index > 0) _index--;
-    _readMail(next: true);
+    // Not next: going back is no run of one sender, nor "이어서".
+    _readMail();
   }
 
   Future<void> _finish() async {
@@ -783,6 +846,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   void _resume() => switch (_step) {
     VoiceStep.reading || VoiceStep.bundle => _readMail(),
     VoiceStep.dictating => _startReply(),
+    VoiceStep.toning => _askTone(),
+    VoiceStep.filling => _askBlank(),
     VoiceStep.confirming => _readDraft(),
     _ => _ask(),
   };
@@ -849,8 +914,116 @@ class _VoiceHomeState extends State<VoiceHome> {
     }
     _replyTo = mail;
     _misses = 0;
-    if (content != null) return _draft(content);
+    _content = content;
+    if (_tone == null && widget.settings.replyTone == 'ask') {
+      return _chooseTone(run);
+    }
+    await _goOnReply(run);
+  }
+
+  Future<void> _goOnReply(int run) async {
+    if (_content case final content?) return _draft(content);
     await _askReply(run, '뭐라고 보낼까요?');
+  }
+
+  /// The first reply: with no sent mail to take a tone from, 단정한 말투
+  /// without asking; otherwise asks which.
+  Future<void> _chooseTone(int run) async {
+    bool? sent;
+    try {
+      final mails = await _replyTo!.account!
+          .fetchRecent(limit: 1, folder: MailFolder.sent)
+          .timeout(const Duration(seconds: 8));
+      sent = mails.isNotEmpty;
+    } catch (e) {
+      debugPrint('Could not look at sent mail: $e');
+    }
+    if (!mounted || run != _run) return;
+    _unclear = 0;
+    switch (sent) {
+      case true:
+        _askTone();
+      case false:
+        _setTone('neat');
+      case null:
+        // Couldn't look: 단정한 말투 for this reply only, asked again next time.
+        _tone = neatTone;
+        await _goOnReply(run);
+    }
+  }
+
+  Future<void> _askTone({bool again = false}) async {
+    final run = ++_run;
+    _answering = false;
+    final text = again
+        ? '“단정” 또는 “전에”라고 말씀해 주세요.'
+        : '단정한 말투로 할까요, 전에 보낸 메일 말투로 할까요?';
+    setState(() {
+      _paused = false;
+      _step = VoiceStep.toning;
+      _say(text);
+    });
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    final problem = await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    if (problem != null && problem != Reader.cut) showProblem(context, problem);
+    await _s.toggleListening();
+    if (!mounted || run != _run || !_s.listening) return;
+    _answering = true;
+    _onQuiet(
+      const Duration(seconds: 8),
+      VoiceStep.toning,
+      () => _toneAnswer(''),
+    );
+  }
+
+  /// Twice unclear, or unanswered, is 단정한 말투.
+  void _toneAnswer(String said) {
+    _answering = false;
+    _silence?.cancel();
+    final tone = parseToneChoice(said);
+    if (tone != null) {
+      _setTone(tone);
+    } else {
+      ++_unclear > 1 ? _setTone('neat') : _askTone(again: true);
+    }
+  }
+
+  /// Saves [tone]; for 'past' first makes its note from the replied mail's
+  /// account, or falls back to 단정한 말투.
+  Future<void> _setTone(String tone) async {
+    final run = ++_run;
+    // The answer came with the mic on; what follows speaks, then toggles it.
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    String? note;
+    if (tone == 'past') {
+      const wait = '말투를 확인하고 있어요.';
+      setState(() {
+        _step = VoiceStep.drafting;
+        _say(wait);
+      });
+      final making = makeToneNote(_replyTo!.account!);
+      await _reader.speak(wait);
+      note = await making;
+    }
+    final failed = tone == 'past' && note == null;
+    if (failed) tone = 'neat';
+    // Saved even if the talk moved on meanwhile: the pick was made.
+    widget.onSaveSettings(
+      widget.settings.copyWith(replyTone: tone, replyToneNote: note),
+    );
+    _tone = note ?? neatTone;
+    if (!mounted || run != _run) return;
+    setState(() => _step = VoiceStep.asking);
+    if (failed) {
+      const notice = '보낸 메일에서 말투를 만들지 못해 단정한 말투로 할게요.';
+      setState(() => _say(notice));
+      await _reader.speak(notice);
+      if (!mounted || run != _run) return;
+    }
+    await _goOnReply(run);
   }
 
   Future<void> _askReply(int run, String question) async {
@@ -876,7 +1049,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   }, more: _replyPause);
 
   /// Gemma writes the reply from [said], or changes [previous] the way
-  /// [said] asks, then reads it back.
+  /// [said] asks; then its blanks are asked, or it's read back.
   Future<void> _draft(String said, {String? previous}) async {
     final run = ++_run;
     setState(() {
@@ -884,24 +1057,33 @@ class _VoiceHomeState extends State<VoiceHome> {
       if (previous == null) _say(said, mine: true);
     });
     await _stopMic();
-    var text = '';
+    ReplyDraft? draft;
     // A second try with the same prompt: a bad first draft is often a fluke.
     for (var i = 0; i < 2; i++) {
       if (!mounted || run != _run) return;
       try {
-        text = await Summarizer.instance.complete(
-          replyPrompt(_replyTo!, said, draft: previous),
+        final raw = await Summarizer.instance.complete(
+          replyPrompt(
+            _replyTo!,
+            said,
+            tone: _tone ?? toneFor(widget.settings),
+            previous: previous == null
+                ? null
+                : ReplyDraft(text: previous, blanks: const []),
+          ),
         );
+        draft = parseReplyDraft(raw.replaceAll('\r\n', '\n'));
       } catch (e) {
         debugPrint('Gemma could not write the reply: $e');
-        text = '';
+        draft = null;
       }
-      final problem = draftProblem(text);
+      final problem = _draftRefused(draft, changing: previous != null);
       if (problem == null) break;
       debugPrint('Reply draft rejected: $problem');
+      draft = null;
     }
     if (!mounted || run != _run) return;
-    if (draftProblem(text) != null) {
+    if (draft == null) {
       _misses = 0;
       if (previous != null) {
         setState(() => _say('고치지 못했어요.'));
@@ -918,12 +1100,94 @@ class _VoiceHomeState extends State<VoiceHome> {
       // Back from compose the pill must work: idle -> _tapMic -> _ask().
       _run++;
       setState(() => _step = VoiceStep.idle);
-      return widget.onReply(_replyTo!);
+      // What was said goes along, so it isn't lost.
+      return said.trim().isEmpty
+          ? widget.onReply(_replyTo!)
+          : widget.onReplyDraft(_replyTo!, said.trim(), const []);
     }
-    text = text.trim();
-    _draftText = text;
-    setState(() => _say(text));
+    _draftText = draft.text;
+    _blanks = draft.blanks;
+    setState(() => _say(_draftText));
+    if (_blanks.isEmpty) return _readDraft();
+    if (_blanks.length > 3) return _handOver('빈칸이 많아서 작성 화면에서 채워 주세요.');
+    _askBlank(first: true);
+  }
+
+  /// Why [draft] can't be used, or null. Unparsed output (raw `===` and
+  /// question lines) is never read aloud, and a change may add no blank.
+  String? _draftRefused(ReplyDraft? draft, {required bool changing}) {
+    if (draft == null) return '형식이 맞지 않음';
+    if (draftProblem(draft.text) case final problem?) return problem;
+    if (changing && hasBlank(draft.text)) return '고치다 빈칸이 생김';
+    // "[ 시간 ]" parses as 시간, which fillBlank would never find.
+    if (draft.blanks.any((b) => !draft.text.contains('[${b.label}]'))) {
+      return '빈칸 이름이 본문과 다름';
+    }
+    return null;
+  }
+
+  /// Asks the first blank left, the mic off while it speaks.
+  Future<void> _askBlank({bool first = false, bool again = false}) async {
+    final run = ++_run;
+    if (!again) _blankMisses = 0;
+    final question = _blanks.first.question;
+    final text = first
+        ? '초안을 작성했어요. $question'
+        : again
+        ? '잘 들리지 않았어요. $question'
+        : question;
+    setState(() {
+      _paused = false;
+      _step = VoiceStep.filling;
+      _say(text);
+    });
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    final problem = await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    if (problem != null && problem != Reader.cut) showProblem(context, problem);
+    await _s.toggleListening();
+    if (!mounted || run != _run || !_s.listening) return;
+    _waitForAnswer(const Duration(seconds: 8));
+  }
+
+  void _waitForAnswer(Duration wait) =>
+      _onQuiet(wait, VoiceStep.filling, _takeAnswer, more: _replyPause);
+
+  /// Puts what was said into the blank asked; "몰라" or a second miss
+  /// leaves the rest to compose.
+  Future<void> _takeAnswer() async {
+    // A timer from before the question: its mic is off, nothing was asked.
+    if (!_s.listening) return;
+    final said = _s.heard.trim();
+    if (said.isNotEmpty) setState(() => _say(said, mine: true));
+    if (isDontKnow(said)) return _handOver('작성 화면에서 마저 채워 주세요.');
+    // "요" alone cleans to nothing, "음" is a hesitation: a miss, never a fill.
+    if (cleanAnswer(said).isEmpty || isFiller(said)) {
+      if (++_blankMisses >= 2) return _handOver('작성 화면에서 마저 채워 주세요.');
+      return _askBlank(again: true);
+    }
+    _draftText = fillBlank(_draftText, _blanks.first.label, said);
+    _blanks = _blanks.skip(1).toList();
+    if (_blanks.isNotEmpty) return _askBlank();
+    setState(() => _say(_draftText));
     _readDraft();
+  }
+
+  /// Says [notice], then opens compose with the draft and its blanks.
+  Future<void> _handOver(String notice) async {
+    final run = ++_run;
+    setState(() {
+      _step = VoiceStep.drafting;
+      _say(notice);
+    });
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    await _reader.speak(notice);
+    if (!mounted || run != _run) return;
+    _run++;
+    setState(() => _step = VoiceStep.idle);
+    widget.onReplyDraft(_replyTo!, _draftText, blanksIn(_draftText));
   }
 
   /// Reads the draft with the mic off, so its own "보내" can't send it,
@@ -960,6 +1224,7 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   /// Only on a bare "보내" or the button.
   Future<void> _sendReply() async {
+    if (hasBlank(_draftText)) return _blankLeft();
     final run = ++_run;
     final mail = _replyTo!;
     final account = mail.account!;
@@ -989,7 +1254,33 @@ class _VoiceHomeState extends State<VoiceHome> {
     _sayThenNext('보냈어요.', run);
   }
 
-  void _cancelReply() => _sayThenNext('안 보냈어요.', ++_run);
+  /// Never sent with a blank: back to asking it, or to compose when no
+  /// question is known for it.
+  Future<void> _blankLeft() async {
+    final run = ++_run;
+    const text = '빈칸이 남아 있어요. 채워 주세요.';
+    setState(() {
+      // Not filling: a pause here would resume on blanks not yet checked.
+      _step = VoiceStep.drafting;
+      _say(text);
+    });
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    _blanks = [
+      for (final b in _blanks)
+        if (_draftText.contains('[${b.label}]')) b,
+    ];
+    if (_blanks.isEmpty) return _handOver('작성 화면에서 마저 채워 주세요.');
+    _askBlank();
+  }
+
+  void _cancelReply() {
+    // The pill ignores this step, so a tap can't resume the cancelled reply.
+    setState(() => _step = VoiceStep.drafting);
+    _sayThenNext('안 보냈어요.', ++_run);
+  }
 
   /// Says [text], then reads on from the next mail.
   Future<void> _sayThenNext(String text, int run) async {

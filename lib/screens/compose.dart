@@ -6,6 +6,7 @@ import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
+import '../voice/reply_draft.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
@@ -55,6 +56,7 @@ class ComposeScreen extends StatefulWidget {
     this.account,
     this.speech,
     this.byVoice = false,
+    this.blanks = const [],
   });
 
   final List<String> from;
@@ -71,6 +73,9 @@ class ComposeScreen extends StatefulWidget {
 
   /// Starts by asking for the body aloud and writing down the answer.
   final bool byVoice;
+
+  /// Blanks like `[시간]` the draft still has to fill before it can go.
+  final List<String> blanks;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -335,6 +340,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
       _snack(message);
     }
 
+    if (openBlank(_body.text, widget.blanks)) {
+      final open = widget.blanks.firstWhere(_body.text.contains);
+      return fail('빈칸 $open을 채워 주세요.');
+    }
     if (sender == null) {
       // The example mails have no account to send from.
       if (byVoice) {
