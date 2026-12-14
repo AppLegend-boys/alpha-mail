@@ -38,10 +38,19 @@ String cleanForSummary(String text) {
   ];
   // 9 or more digits, hyphens allowed: phone, account and order numbers.
   // A date such as 2026-12-22 has 8, and an amount has commas, so both stay.
-  return lines.join('\n').replaceAllMapped(RegExp(r'\d[\d-]{7,}\d'), (m) {
-    final digits = m[0]!.replaceAll('-', '').length;
-    return digits >= 9 ? '' : m[0]!;
-  });
+  return lines
+      .join('\n')
+      .replaceAllMapped(RegExp(r'\d[\d-]{7,}\d'), (m) {
+        final digits = m[0]!.replaceAll('-', '').length;
+        return digits >= 9 ? '' : m[0]!;
+      })
+      // Seconds mean nothing read aloud: 05:06:44 becomes 05:06.
+      .replaceAllMapped(RegExp(r'(\d{1,2}:\d{2}):\d{2}'), (m) => m[1]!)
+      // A commit hash: 7 to 40 hex digits holding both a digit and a letter.
+      .replaceAll(
+        RegExp(r'\(?\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b\)?'),
+        '',
+      );
 }
 
 /// What the app says before the summary of advertising mail. The small model
@@ -276,7 +285,7 @@ class Summarizer {
     return '다음 메일을 한국어 2~3문장으로 요약해 주세요. '
         '소리 내어 읽어 줄 글이니 목록 기호나 마크다운 없이 자연스러운 문장으로 쓰고, '
         '누가 보냈는지, 왜 보냈는지, 핵심 내용 순서로 써 주세요. '
-        '날짜·마감·금액이 있으면 꼭 넣고, 메일 끝에 있는 요청과 마감도 빠뜨리지 마세요. '
+        '날짜·마감·금액이 있으면 꼭 넣고, '
         '링크와 웹 주소는 빼 주세요.\n\n'
         '보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
   }

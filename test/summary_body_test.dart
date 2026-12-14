@@ -47,4 +47,18 @@ void main() {
     expect(out, contains('2026-12-22'));
     expect(out, contains('회의는 3시에 4층에서 합니다.'));
   });
+
+  test('cleanForSummary drops seconds and commit hashes', () {
+    const body = 'Finished: 2026-12-11 05:06:44 UTC\n'
+        'Run failed: CI - main (02574e7)\n'
+        '회의는 14:30에 시작합니다. 커밋 f250ae7b3c1d 확인.';
+    final out = cleanForSummary(body);
+    expect(out, contains('05:06 UTC'));
+    expect(out, isNot(contains('05:06:44')));
+    expect(out, isNot(contains('02574e7')));
+    expect(out, isNot(contains('f250ae7b3c1d')));
+    // Times without seconds and ordinary words stay.
+    expect(out, contains('14:30에 시작합니다'));
+    expect(out, contains('Run failed: CI - main'));
+  });
 }
