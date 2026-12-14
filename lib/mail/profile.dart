@@ -1,6 +1,7 @@
 // The user's own info turned into a call name and a signature. Pure text, no UI.
 
 import '../screens/settings.dart';
+import 'mail.dart';
 
 /// The name to call the user by: the last two syllables of a 3-4 syllable
 /// Korean name (박건우 -> 건우), else the name as typed.
@@ -68,16 +69,29 @@ String stripSignature(String text, String signature) {
   return trimmed.substring(0, trimmed.length - signature.length).trimRight();
 }
 
-/// Dictated [heard] after [base], kept above [signature]; '' stays ''.
-String addDictation(String base, String heard, String signature) {
-  final text = '$base $heard'.trim();
-  return text.isEmpty ? text : withSignature(text, signature);
+/// Dictated [heard] added to [text], the body as it was before dictating.
+/// Above [signature] when [text] ends with it; else after everything, with
+/// no signature added (the user edited or removed it).
+String addDictation(String text, String heard, String signature) {
+  final body = stripSignature(text, signature);
+  final joined = '${body.trim()} $heard'.trim();
+  if (body == text || joined.isEmpty) return joined;
+  return withSignature(joined, signature);
 }
 
-/// Who a mail goes to, read before 보낼게요: [name] when known, else the
-/// address with 골뱅이, so `speakable` doesn't turn it into "이메일 주소".
-String recipientForSpeech(String address, {String? name}) {
-  final n = name?.trim() ?? '';
+/// Who a mail goes to, read before 보낼게요: the sender's name when
+/// answering their inbox mail at their own address (not a Reply-To, not
+/// changed), else the address with 골뱅이, so `speakable` doesn't turn it
+/// into "이메일 주소".
+String recipientForSpeech(String address, {Mail? answering}) {
+  final m = answering;
+  final n =
+      m != null &&
+          m.folder != MailFolder.sent &&
+          m.repliesToSender &&
+          m.address.toLowerCase() == address.toLowerCase()
+      ? m.from.trim()
+      : '';
   return n.isNotEmpty && !n.contains('@')
       ? n
       : address.replaceFirst('@', ' 골뱅이 ');

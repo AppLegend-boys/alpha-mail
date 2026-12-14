@@ -233,7 +233,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     _note = null;
     _asked = 0;
     if (_dictated && _body.text.trim().isNotEmpty) return _confirm();
-    _base = stripSignature(_body.text.trim(), widget.signature);
+    _base = _body.text.trim();
     if (!await _say(
       widget.mail == null ? '메일 내용을 말씀해 주세요.' : '답장 내용을 말씀해 주세요.',
     )) {
@@ -279,16 +279,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       return _stopSaying('받는 사람 주소를 입력해 주세요.');
     }
     // The recipient is read out too: a misheard name must not slip by.
-    final mail = widget.mail;
-    final to = recipientForSpeech(
-      _address,
-      name:
-          mail != null &&
-              mail.folder != MailFolder.sent &&
-              mail.address == _address
-          ? mail.from
-          : null,
-    );
+    final to = recipientForSpeech(_address, answering: widget.mail);
     final whole = _body.text.trim();
     final body = stripSignature(whole, widget.signature);
     if (!await _say(
@@ -308,7 +299,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       case SendAnswer.no:
         _stopSaying('보내지 않았어요. 고치거나 보내기를 눌러 주세요.');
       case SendAnswer.again:
-        _body.text = addDictation(_base, '', widget.signature);
+        _body.text = _base;
         _retry('다시 말씀해 주세요.', _Step.dictating);
       case SendAnswer.yes:
         setState(() => _step = _Step.sending);

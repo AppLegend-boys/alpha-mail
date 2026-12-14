@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/profile.dart';
 import 'package:alpha_mail/screens/settings.dart';
 import 'package:alpha_mail/voice/tts.dart';
@@ -136,16 +137,28 @@ void main() {
     });
 
     test('addDictation puts the words above the signature', () {
-      final base = stripSignature(signed, sig);
       expect(
-        addDictation(base, '내일 뵙겠습니다', sig),
+        addDictation(signed, '내일 뵙겠습니다', sig),
         '회의 시간 확인했습니다. 내일 뵙겠습니다\n\n$sig',
       );
-      // Saying 다시 goes back to the signed draft, signed once.
-      expect(addDictation(base, '', sig), signed);
-      // No signature: as before, base and words joined.
+      expect(
+        RegExp('박건우 드림').allMatches(addDictation(signed, '네', sig)).length,
+        1,
+      );
+      // No signature: as before, text and words joined.
       expect(addDictation('안녕하세요', '반갑습니다', ''), '안녕하세요 반갑습니다');
       expect(addDictation('', '', sig), '');
+    });
+
+    test('addDictation adds no signature the user edited or removed', () {
+      const edited = '회의 시간 확인했습니다.\n\n박건우 올림\n경영지원팀 대리';
+      final out = addDictation(edited, '내일 뵙겠습니다', sig);
+      expect(out, '$edited 내일 뵙겠습니다');
+      expect(out, isNot(contains('박건우 드림')));
+      expect(
+        addDictation('회의 시간 확인했습니다.', '내일 뵙겠습니다', sig),
+        '회의 시간 확인했습니다. 내일 뵙겠습니다',
+      );
     });
   });
 
@@ -154,13 +167,57 @@ void main() {
     expect(spoken, contains('minji'));
     expect(spoken, contains('naver'));
     expect(spoken, isNot(contains('이메일 주소')));
-    expect(recipientForSpeech('minji@naver.com', name: '김민지'), '김민지');
-    // A "name" that is just the address again is spelled out instead.
+  });
+
+  test('recipientForSpeech says the name only for the sender\'s own address', () {
+    const fromMinji = Mail(
+      '김민지',
+      '회의',
+      '',
+      '',
+      '',
+      address: 'minji@naver.com',
+      senderAddress: 'minji@naver.com',
+    );
     expect(
-      recipientForSpeech('minji@naver.com', name: 'minji@naver.com'),
+      recipientForSpeech('Minji@naver.com', answering: fromMinji),
+      '김민지',
+    );
+    // Edited by the user: the address.
+    expect(
+      recipientForSpeech('other@naver.com', answering: fromMinji),
+      'other 골뱅이 naver.com',
+    );
+    // Reply-To differs from the sender: the address it really goes to.
+    const replyTo = Mail(
+      '김민지',
+      '회의',
+      '',
+      '',
+      '',
+      address: 'team@corp.com',
+      senderAddress: 'minji@naver.com',
+    );
+    final spoken = speakable(
+      recipientForSpeech('team@corp.com', answering: replyTo),
+    );
+    expect(spoken, contains('team'));
+    expect(spoken, contains('corp'));
+    expect(spoken, isNot(contains('김민지')));
+    // A "name" that is just the address is spelled out instead.
+    const noName = Mail(
+      'minji@naver.com',
+      '회의',
+      '',
+      '',
+      '',
+      address: 'minji@naver.com',
+      senderAddress: 'minji@naver.com',
+    );
+    expect(
+      recipientForSpeech('minji@naver.com', answering: noName),
       'minji 골뱅이 naver.com',
     );
-    expect(recipientForSpeech('minji@naver.com', name: ' '), contains('골뱅이'));
   });
 
   test('overlapping saves leave the last settings, whole', () async {
