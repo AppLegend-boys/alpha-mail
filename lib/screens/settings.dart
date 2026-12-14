@@ -224,6 +224,13 @@ class AppSettings {
       (await _file).writeAsString(jsonEncode(toJson()));
 }
 
+/// 답장 말투 choices, for 설정 and the onboarding.
+const toneNames = {
+  'ask': '처음 쓸 때 물어봄',
+  'neat': '단정한 말투',
+  'past': '전에 보낸 메일 말투',
+};
+
 /// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -328,12 +335,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (go == true) await Bluetooth.allowLaunch();
   }
 
-  static const _toneNames = {
-    'ask': '처음 쓸 때 물어봄',
-    'neat': '단정한 말투',
-    'past': '전에 보낸 메일 말투',
-  };
-
   /// A pick drops the old note; '전에 보낸 메일 말투' makes a new one from the
   /// first account's sent mail, or falls back to 단정한 말투.
   bool _busy = false;
@@ -346,7 +347,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context) => SimpleDialog(
         title: const Text('답장 말투'),
         children: [
-          for (final e in _toneNames.entries)
+          for (final e in toneNames.entries)
             if (e.key != 'past' || canPast)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, e.key),
@@ -356,7 +357,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (picked == null || !mounted) return;
-    String? note;
+    AppSettings chosen;
     if (picked == 'past') {
       _busy = true;
       final messenger = ScaffoldMessenger.of(context);
@@ -367,20 +368,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
       try {
-        note = await makeToneNote(widget.accounts.first);
+        chosen = await chooseTone(_settings, picked, widget.accounts);
       } finally {
         _busy = false;
         messenger.hideCurrentSnackBar();
       }
-      if (note == null) {
+      if (chosen.replyTone != 'past') {
         messenger.showSnackBar(
           const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
         );
       }
+    } else {
+      chosen = await chooseTone(_settings, picked, widget.accounts);
     }
     // Saved even when the screen was left meanwhile; only setState needs it.
-    final tone = picked == 'past' && note == null ? 'neat' : picked;
-    final next = _settings.withTone(tone, note);
+    // Onto the current settings, so changes made while it ran are kept.
+    final next = _settings.withTone(chosen.replyTone, chosen.replyToneNote);
     if (mounted) setState(() => _settings = next);
     widget.onChanged(next);
   }
@@ -441,8 +444,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               switch ((_settings.replyTone, _settings.replyToneNote)) {
                 // The kept note is shown, so it's plain what was saved.
                 ('past', final note?) =>
-                  '${_toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
-                _ => _toneNames[_settings.replyTone] ?? _toneNames['ask']!,
+                  '${toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
+                _ => toneNames[_settings.replyTone] ?? toneNames['ask']!,
               },
               icon: Icons.edit_note_rounded,
               onTap: _pickTone,
