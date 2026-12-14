@@ -181,7 +181,10 @@ class OnboardingScreen extends StatefulWidget {
     required this.accounts,
     required this.onConnect,
     required this.onDone,
+    this.summaryReady = _notReady,
   });
+
+  static Future<bool> _notReady() async => false;
 
   final AppSettings settings;
   final ValueChanged<AppSettings> onChanged;
@@ -190,6 +193,9 @@ class OnboardingScreen extends StatefulWidget {
   /// Opens the account linking screen over this one.
   final VoidCallback onConnect;
   final VoidCallback onDone;
+
+  /// The summary model is on the phone, so '전에 보낸 메일 말투' can work.
+  final Future<bool> Function() summaryReady;
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -203,6 +209,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   /// The 말투 note is being made; the buttons wait, so its result isn't lost.
   bool _busy = false;
   bool _finished = false;
+  bool _summaryReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.summaryReady().then((ready) {
+      if (mounted) setState(() => _summaryReady = ready);
+    });
+  }
 
   void _set(AppSettings s) => setState(() => _settings = s);
 
@@ -242,6 +257,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       height: 1.5,
       color: colors.onSurfaceVariant,
     );
+    final canPast = widget.accounts.isNotEmpty && _summaryReady;
     final (title, body) = switch (_step) {
       0 => (
         'Alpha Mail에 오신 걸 환영해요',
@@ -297,9 +313,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _settings.replyTone,
             toneNames,
             _busy ? null : _pickTone,
-            // It's made from sent mail, so it needs an account.
-            off: {if (widget.accounts.isEmpty) 'past'},
+            // It's made from sent mail by the summary model, so it needs both.
+            off: {if (!canPast) 'past'},
           ),
+          if (!canPast) ...[
+            Text('전에 보낸 메일 말투는 요약 모델을 받은 뒤 설정에서 고를 수 있어요.', style: note),
+            const SizedBox(height: 16),
+          ],
           if (_busy) ...[
             Text('말투를 확인하고 있어요', style: note),
             const SizedBox(height: 16),
@@ -320,33 +340,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ],
       ),
     };
-    return AppPage(
-      trail: const ['처음 설정'],
-      floating: WritePill(
-        _step == _last ? '시작하기' : '다음',
-        icon: _step == _last
-            ? Icons.check_rounded
-            : Icons.arrow_forward_rounded,
-        onWrite: _busy ? () {} : _next,
-      ),
-      children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: _busy ? null : _finish,
-            child: const Text('건너뛰기'),
+    // Back counts as 건너뛰기, so leaving keeps this step's input and
+    // doesn't ask again; ignored while the 말투 note is being made.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) _finish();
+      },
+      child: AppPage(
+        trail: const ['처음 설정'],
+        floating: WritePill(
+          _step == _last ? '시작하기' : '다음',
+          icon: _step == _last
+              ? Icons.check_rounded
+              : Icons.arrow_forward_rounded,
+          onWrite: _busy ? () {} : _next,
+        ),
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _busy ? null : _finish,
+              child: const Text('건너뛰기'),
+            ),
           ),
-        ),
-        ScreenTitle('${_step + 1} / ${_last + 1}', title),
-        const SizedBox(height: 20),
-        // Keyed per step, so one step's fields don't keep another's text.
-        Column(
-          key: ValueKey(_step),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: body,
-        ),
-        const SizedBox(height: 96), // room above the floating button
-      ],
+          ScreenTitle('${_step + 1} / ${_last + 1}', title),
+          const SizedBox(height: 20),
+          // Keyed per step, so one step's fields don't keep another's text.
+          Column(
+            key: ValueKey(_step),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: body,
+          ),
+          const SizedBox(height: 96), // room above the floating button
+        ],
+      ),
     );
   }
 }

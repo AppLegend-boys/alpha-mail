@@ -10,6 +10,7 @@ import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
 import '../mail/profile.dart';
+import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -138,6 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onConnect: () => _push(_providerScreen(const ['처음 설정'])),
           // Its own route's navigator, whichever [_push] used.
           onDone: () => Navigator.of(context).pop(),
+          summaryReady: () => Summarizer.instance.installed,
         ),
       ),
     );

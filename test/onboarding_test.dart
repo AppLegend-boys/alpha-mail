@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:alpha_mail/mail/mail.dart';
+import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/onboarding.dart';
 import 'package:alpha_mail/screens/settings.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +11,11 @@ void main() {
   late List<AppSettings> saved;
   late int done;
 
-  Future<void> pumpOnboarding(WidgetTester tester) async {
+  Future<void> pumpOnboarding(
+    WidgetTester tester, {
+    List<MailAccount> accounts = const [],
+    Future<bool> Function()? summaryReady,
+  }) async {
     saved = [];
     done = 0;
     await tester.pumpWidget(
@@ -15,9 +23,10 @@ void main() {
         home: OnboardingScreen(
           settings: const AppSettings(),
           onChanged: saved.add,
-          accounts: const [],
+          accounts: accounts,
           onConnect: () {},
           onDone: () => done++,
+          summaryReady: summaryReady ?? () async => false,
         ),
       ),
     );
@@ -115,4 +124,83 @@ void main() {
     await tester.enterText(find.byType(TextField).first, ' 박건우님 ');
     expect(last!.fullName, '박건우');
   });
+
+  testWidgets('뒤로는 건너뛰기: 입력 중인 성명과 onboarded를 저장하고 닫음', (tester) async {
+    await pumpOnboarding(tester);
+    await next(tester);
+    await tester.enterText(find.byType(TextField).first, '박건우');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(saved.last.fullName, '박건우');
+    expect(saved.last.onboarded, isTrue);
+    expect(done, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(done, 1); // closes once
+  });
+
+  testWidgets('말투를 만드는 동안 뒤로는 무시', (tester) async {
+    final note = Completer<String?>();
+    final stalled = _StalledAccount(note);
+    await pumpOnboarding(
+      tester,
+      accounts: [stalled],
+      summaryReady: () async => true,
+    );
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    await tester.tap(find.text('전에 보낸 메일 말투'));
+    await tester.pump();
+    expect(find.text('말투를 확인하고 있어요'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(done, 0);
+    expect(saved.where((s) => s.onboarded), isEmpty);
+    note.complete(null);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('요약 모델이 없으면 계정이 있어도 "전에 보낸 메일 말투"를 못 고르고 안내가 보임', (tester) async {
+    await pumpOnboarding(tester, accounts: [MailAccount('me', 'pw')]);
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    expect(find.textContaining('요약 모델을 받은 뒤'), findsOneWidget);
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
+    );
+    expect(chip.onSelected, isNull);
+  });
+
+  testWidgets('요약 모델과 계정이 있으면 "전에 보낸 메일 말투"를 고를 수 있음', (tester) async {
+    await pumpOnboarding(
+      tester,
+      accounts: [MailAccount('me', 'pw')],
+      summaryReady: () async => true,
+    );
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    expect(find.textContaining('요약 모델을 받은 뒤'), findsNothing);
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
+    );
+    expect(chip.onSelected, isNotNull);
+  });
+}
+
+/// Its sent mail never arrives until [wait] completes, so the 말투 note stays busy.
+class _StalledAccount extends MailAccount {
+  _StalledAccount(this.wait) : super('me', 'pw');
+  final Completer<String?> wait;
+  @override
+  Future<List<Mail>> fetchRecent({
+    int limit = 20,
+    MailFolder folder = MailFolder.all,
+    int? before,
+  }) async {
+    await wait.future;
+    return [];
+  }
 }
