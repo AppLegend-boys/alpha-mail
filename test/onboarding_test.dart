@@ -85,10 +85,10 @@ void main() {
     }
     expect(find.text('전에 보낸 메일 말투'), findsOneWidget);
     expect(find.text('마무리 인사'), findsOneWidget);
-    await tester.tap(find.text('전에 보낸 메일 말투'));
-    await tester.pumpAndSettle();
-    await next(tester);
-    expect(saved.last.replyTone, isNot('past'));
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
+    );
+    expect(chip.onSelected, isNull);
   });
 
   testWidgets('5단계는 안내 글만, 시작하기로 onboarded 저장 후 닫음', (tester) async {

@@ -48,23 +48,26 @@ class ProfileForm extends StatelessWidget {
       TextInputType? type,
     }) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 92,
-            child: Text(label, style: const TextStyle(fontSize: 15)),
-          ),
-          Expanded(
-            child: TextFormField(
-              contextMenuBuilder: appContextMenu,
-              initialValue: value,
-              keyboardType: type,
-              textInputAction: TextInputAction.next,
-              decoration: bare.copyWith(hintText: hint),
-              onChanged: set,
+      // One node, so a screen reader says the label beside the field with it.
+      child: MergeSemantics(
+        child: Row(
+          children: [
+            SizedBox(
+              width: 92,
+              child: Text(label, style: const TextStyle(fontSize: 15)),
             ),
-          ),
-        ],
+            Expanded(
+              child: TextFormField(
+                contextMenuBuilder: appContextMenu,
+                initialValue: value,
+                keyboardType: type,
+                textInputAction: TextInputAction.next,
+                decoration: bare.copyWith(hintText: hint),
+                onChanged: set,
+              ),
+            ),
+          ],
+        ),
       ),
     );
     return [
@@ -75,7 +78,7 @@ class ProfileForm extends StatelessWidget {
           field(
             '성명',
             settings.fullName,
-            '박건우',
+            '홍길동',
             (v) => onChanged(settings.copyWith(fullName: cleanName(v))),
           ),
           field(

@@ -361,6 +361,11 @@ void main() {
     expect(speakable('me@gmail.com으로 보냈어요', own: own), '내 메일 주소로 보냈어요');
     expect(speakable('me@gmail.com은 맞아요', own: own), '내 메일 주소는 맞아요');
     expect(speakable('me@gmail.com을 확인', own: own), '내 메일 주소를 확인');
+    // Space before another word stays, so the words don't run together.
+    expect(speakable('me@gmail.com 보냈어요', own: own), '내 메일 주소 보냈어요');
+    expect(speakable('me@gmail.com\n보냈어요', own: own), '내 메일 주소\n보냈어요');
+    expect(speakable('me@gmail.com 으로 회신', own: own), '내 메일 주소로 회신');
+    expect(speakable('me@gmail.com으로부터', own: own), '내 메일 주소로부터');
     // Anyone else's address, with or without the angle brackets of a header.
     expect(speakable('문의: help@shop.com 로 연락', own: own), '문의: 이메일 주소 로 연락');
     expect(speakable('박지훈 <jihoon@example.com>', own: own), '박지훈');

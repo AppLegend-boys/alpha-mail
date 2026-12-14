@@ -535,7 +535,12 @@ String speakable(
       // The user's own address: with 님 after it and a name, "건우님"; else
       // "내 메일 주소", whose particle changes: 으로, 은, 을 become 로, 는, 를.
       .replaceAllMapped(
-        RegExp(r'([\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*(님)?(으로|은|을)?'),
+        // Space is taken only before 님 or a lone particle, never before
+        // another word ("me@gmail.com 보냈어요").
+        RegExp(
+          r'([\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s*(님))?'
+          r'(?:\s+(?=(?:으로|은|을)(?![가-힣])))?(으로|은|을)?',
+        ),
         (m) {
           if (!own.contains(m[1]!.toLowerCase())) return m[0]!;
           if (m[2] != null && name.isNotEmpty) return '$name님${m[3] ?? ''}';
