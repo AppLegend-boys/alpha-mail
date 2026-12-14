@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../mail/profile.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
 import '../voice/reply_draft.dart';
@@ -57,6 +58,7 @@ class ComposeScreen extends StatefulWidget {
     this.speech,
     this.byVoice = false,
     this.blanks = const [],
+    this.signature = '',
   });
 
   final List<String> from;
@@ -76,6 +78,10 @@ class ComposeScreen extends StatefulWidget {
 
   /// Blanks like `[시간]` the draft still has to fill before it can go.
   final List<String> blanks;
+
+  /// The user's signature at the end of a handed-over draft: dictation goes
+  /// above it and the read-back skips it.
+  final String signature;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -227,7 +233,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     _note = null;
     _asked = 0;
     if (_dictated && _body.text.trim().isNotEmpty) return _confirm();
-    _base = _body.text.trim();
+    _base = stripSignature(_body.text.trim(), widget.signature);
     if (!await _say(
       widget.mail == null ? '메일 내용을 말씀해 주세요.' : '답장 내용을 말씀해 주세요.',
     )) {
@@ -240,7 +246,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final s = _speech!;
     switch (_step) {
       case _Step.dictating:
-        _body.text = '$_base ${s.heard}'.trim();
+        _body.text = addDictation(_base, s.heard, widget.signature);
         if (s.heard.isNotEmpty) _dictated = true;
       case _Step.confirming when s.heard.isNotEmpty:
         _answer(s.heard);
@@ -273,8 +279,21 @@ class _ComposeScreenState extends State<ComposeScreen> {
       return _stopSaying('받는 사람 주소를 입력해 주세요.');
     }
     // The recipient is read out too: a misheard name must not slip by.
+    final mail = widget.mail;
+    final to = recipientForSpeech(
+      _address,
+      name:
+          mail != null &&
+              mail.folder != MailFolder.sent &&
+              mail.address == _address
+          ? mail.from
+          : null,
+    );
+    final whole = _body.text.trim();
+    final body = stripSignature(whole, widget.signature);
     if (!await _say(
-      '$_address에게 이렇게 보낼게요. ${_body.text.trim()}. '
+      '$to에게 이렇게 보낼게요. $body. '
+      '${body == whole ? '' : '서명은 자동으로 붙어요. '}'
       '보낼까요? 보내, 다시, 취소 중에 말씀해 주세요.',
     )) {
       return;
@@ -289,7 +308,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       case SendAnswer.no:
         _stopSaying('보내지 않았어요. 고치거나 보내기를 눌러 주세요.');
       case SendAnswer.again:
-        _body.text = _base;
+        _body.text = addDictation(_base, '', widget.signature);
         _retry('다시 말씀해 주세요.', _Step.dictating);
       case SendAnswer.yes:
         setState(() => _step = _Step.sending);

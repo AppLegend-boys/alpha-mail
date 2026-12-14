@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:alpha_mail/mail/profile.dart';
 import 'package:alpha_mail/screens/settings.dart';
+import 'package:alpha_mail/voice/tts.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -116,5 +120,64 @@ void main() {
     expect(n.fullName, '박건우');
     expect(n.closing, 'wish');
     expect(n.onboarded, isTrue);
+  });
+
+  group('a handed-over draft keeps its signature last', () {
+    const sig = '박건우 드림\n경영지원팀 대리';
+    const signed = '회의 시간 확인했습니다.\n\n$sig';
+
+    test('stripSignature', () {
+      expect(stripSignature(signed, sig), '회의 시간 확인했습니다.');
+      expect(stripSignature('$signed\n', sig), '회의 시간 확인했습니다.');
+      expect(stripSignature('본문만', sig), '본문만');
+      expect(stripSignature(signed, ''), signed);
+      // Idempotent.
+      expect(stripSignature(stripSignature(signed, sig), sig), '회의 시간 확인했습니다.');
+    });
+
+    test('addDictation puts the words above the signature', () {
+      final base = stripSignature(signed, sig);
+      expect(
+        addDictation(base, '내일 뵙겠습니다', sig),
+        '회의 시간 확인했습니다. 내일 뵙겠습니다\n\n$sig',
+      );
+      // Saying 다시 goes back to the signed draft, signed once.
+      expect(addDictation(base, '', sig), signed);
+      // No signature: as before, base and words joined.
+      expect(addDictation('안녕하세요', '반갑습니다', ''), '안녕하세요 반갑습니다');
+      expect(addDictation('', '', sig), '');
+    });
+  });
+
+  test('recipientForSpeech survives speakable', () {
+    final spoken = speakable(recipientForSpeech('minji@naver.com'));
+    expect(spoken, contains('minji'));
+    expect(spoken, contains('naver'));
+    expect(spoken, isNot(contains('이메일 주소')));
+    expect(recipientForSpeech('minji@naver.com', name: '김민지'), '김민지');
+    // A "name" that is just the address again is spelled out instead.
+    expect(
+      recipientForSpeech('minji@naver.com', name: 'minji@naver.com'),
+      'minji 골뱅이 naver.com',
+    );
+    expect(recipientForSpeech('minji@naver.com', name: ' '), contains('골뱅이'));
+  });
+
+  test('overlapping saves leave the last settings, whole', () async {
+    final dir = await Directory.systemTemp.createTemp('settings');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = Future.value(File('${dir.path}/settings.json'));
+    // Long, then short: an overlap would leave the long one's tail.
+    Future<void>? last;
+    for (var i = 0; i < 30; i++) {
+      final name = i.isEven ? '가' * 500 : '박건우$i';
+      last = AppSettings(fullName: name).saveTo(file);
+    }
+    await last;
+    final json = jsonDecode(await (await file).readAsString());
+    expect(
+      AppSettings.fromJson(json as Map<String, dynamic>).fullName,
+      '박건우29',
+    );
   });
 }

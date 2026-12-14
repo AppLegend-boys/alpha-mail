@@ -221,8 +221,22 @@ class AppSettings {
     'onboarded': onboarded,
   };
 
-  Future<void> save() async =>
-      (await _file).writeAsString(jsonEncode(toJson()));
+  Future<void> save() => saveTo(_file);
+
+  /// One write at a time: 내 정보 saves on every keystroke, and overlapping
+  /// writes could leave a longer earlier one's tail, breaking the JSON.
+  static Future<void> _saving = Future.value();
+
+  @visibleForTesting
+  Future<void> saveTo(Future<File> file) {
+    final text = jsonEncode(toJson());
+    // A failed write mustn't stop the ones after it.
+    return _saving = _saving
+        .then((_) async {
+          await (await file).writeAsString(text);
+        })
+        .catchError((Object _) {});
+  }
 }
 
 /// 답장 말투 choices, for 설정 and the onboarding.

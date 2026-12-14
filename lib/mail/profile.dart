@@ -60,14 +60,38 @@ String withSignature(String body, String signature) {
   return '$trimmed\n\n$signature';
 }
 
-/// The reply as sent: [body] signed once from [s]; unchanged without a name.
-String outgoingReply(String body, AppSettings s) => withSignature(
-  body,
-  buildSignature(
-    fullName: s.fullName,
-    affiliation: s.affiliation,
-    phone: s.phone,
-    phoneInSignature: s.phoneInSignature,
-    signOff: s.signOff,
-  ),
+/// [text] without a trailing [signature] and the blank line before it;
+/// unchanged when it doesn't end with it.
+String stripSignature(String text, String signature) {
+  final trimmed = text.trimRight();
+  if (signature.isEmpty || !trimmed.endsWith(signature)) return text;
+  return trimmed.substring(0, trimmed.length - signature.length).trimRight();
+}
+
+/// Dictated [heard] after [base], kept above [signature]; '' stays ''.
+String addDictation(String base, String heard, String signature) {
+  final text = '$base $heard'.trim();
+  return text.isEmpty ? text : withSignature(text, signature);
+}
+
+/// Who a mail goes to, read before 보낼게요: [name] when known, else the
+/// address with 골뱅이, so `speakable` doesn't turn it into "이메일 주소".
+String recipientForSpeech(String address, {String? name}) {
+  final n = name?.trim() ?? '';
+  return n.isNotEmpty && !n.contains('@')
+      ? n
+      : address.replaceFirst('@', ' 골뱅이 ');
+}
+
+/// The user's signature from [s]; '' without a name.
+String signatureOf(AppSettings s) => buildSignature(
+  fullName: s.fullName,
+  affiliation: s.affiliation,
+  phone: s.phone,
+  phoneInSignature: s.phoneInSignature,
+  signOff: s.signOff,
 );
+
+/// The reply as sent: [body] signed once from [s]; unchanged without a name.
+String outgoingReply(String body, AppSettings s) =>
+    withSignature(body, signatureOf(s));

@@ -1051,6 +1051,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           accounts: _inbox.accounts,
                           speech: _speech,
                           blanks: blanks,
+                          signature: signatureOf(_settings),
                         ),
                       ),
                       settings: _settings,
