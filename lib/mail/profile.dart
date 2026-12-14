@@ -1,5 +1,7 @@
 // The user's own info turned into a call name and a signature. Pure text, no UI.
 
+import '../screens/settings.dart';
+
 /// The name to call the user by: the last two syllables of a 3-4 syllable
 /// Korean name (박건우 -> 건우), else the name as typed.
 String callName(String fullName) {
@@ -57,3 +59,15 @@ String withSignature(String body, String signature) {
   if (trimmed.endsWith(signature)) return trimmed;
   return '$trimmed\n\n$signature';
 }
+
+/// The reply as sent: [body] signed once from [s]; unchanged without a name.
+String outgoingReply(String body, AppSettings s) => withSignature(
+  body,
+  buildSignature(
+    fullName: s.fullName,
+    affiliation: s.affiliation,
+    phone: s.phone,
+    phoneInSignature: s.phoneInSignature,
+    signOff: s.signOff,
+  ),
+);
