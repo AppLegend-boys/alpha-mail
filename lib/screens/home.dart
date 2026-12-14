@@ -9,6 +9,7 @@ import '../bluetooth.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
+import '../mail/profile.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -107,6 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
     AppSettings.load().then((settings) {
       if (!mounted) return;
       setState(() => _settings = settings);
+      _syncOwnAddresses();
       Reader.instance.voice.value = settings.readVoice;
       _inbox.checkEvery(settings.checkMinutes);
       _autoRun();
@@ -116,6 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _saveSettings(AppSettings settings) {
     setState(() => _settings = settings);
     settings.save();
+    _syncOwnAddresses();
     Reader.instance.voice.value = settings.readVoice;
     _inbox.checkEvery(settings.checkMinutes);
   }
@@ -215,10 +218,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Hands the voice the user's addresses, so it says "나" for them.
-  void _syncOwnAddresses() => Reader.instance.ownAddresses = {
-    for (final a in _inbox.accounts) a.address.toLowerCase(),
-  };
+  /// Hands the voice the user's addresses and call name, so it says their
+  /// name or "내 메일 주소" for them.
+  void _syncOwnAddresses() {
+    Reader.instance.ownAddresses = {
+      for (final a in _inbox.accounts) a.address.toLowerCase(),
+    };
+    Reader.instance.callName = callName(_settings.fullName);
+  }
 
   @override
   void dispose() {
