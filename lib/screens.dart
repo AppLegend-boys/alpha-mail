@@ -6,6 +6,7 @@ export 'screens/help.dart';
 export 'screens/home.dart';
 export 'screens/mail_list.dart';
 export 'screens/mail_view.dart';
+export 'screens/onboarding.dart';
 export 'screens/settings.dart';
 export 'screens/voice_home.dart';
 export 'screens/voice_settings.dart';
