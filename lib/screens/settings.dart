@@ -24,6 +24,14 @@ class AppSettings {
     this.readVoice = 0,
     this.replyTone = 'ask',
     this.replyToneNote,
+    this.fullName = '',
+    this.affiliation = '',
+    this.phone = '',
+    this.phoneInSignature = false,
+    this.closing = 'thanks',
+    this.signOff = 'deurim',
+    this.purpose = '',
+    this.onboarded = false,
   });
 
   /// Mails per account in a mail list.
@@ -53,6 +61,24 @@ class AppSettings {
   /// One line about how the user writes, made from sent mail (lib/mail/tone.dart).
   final String? replyToneNote;
 
+  /// 내 정보 (lib/mail/profile.dart): kept only on this device.
+  final String fullName;
+  final String affiliation;
+  final String phone;
+  final bool phoneInSignature;
+
+  /// 마무리 인사: 'thanks', 'wish' or 'none'.
+  final String closing;
+
+  /// 서명 끝말: 'deurim', 'ollim' or 'none'.
+  final String signOff;
+
+  /// 용도: '', 'work', 'school' or 'personal'.
+  final String purpose;
+
+  /// The first-run onboarding was finished or skipped.
+  final bool onboarded;
+
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
       autoRun && autoDevice != null && autoRanOn != dayKey(now);
@@ -70,6 +96,14 @@ class AppSettings {
     int? readVoice,
     String? replyTone,
     String? replyToneNote,
+    String? fullName,
+    String? affiliation,
+    String? phone,
+    bool? phoneInSignature,
+    String? closing,
+    String? signOff,
+    String? purpose,
+    bool? onboarded,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -81,6 +115,36 @@ class AppSettings {
     readVoice: readVoice ?? this.readVoice,
     replyTone: replyTone ?? this.replyTone,
     replyToneNote: replyToneNote ?? this.replyToneNote,
+    fullName: fullName ?? this.fullName,
+    affiliation: affiliation ?? this.affiliation,
+    phone: phone ?? this.phone,
+    phoneInSignature: phoneInSignature ?? this.phoneInSignature,
+    closing: closing ?? this.closing,
+    signOff: signOff ?? this.signOff,
+    purpose: purpose ?? this.purpose,
+    onboarded: onboarded ?? this.onboarded,
+  );
+
+  /// A new 답장 말투; copyWith can't null the note, so everything is copied by hand.
+  AppSettings withTone(String tone, String? note) => AppSettings(
+    listSize: listSize,
+    checkMinutes: checkMinutes,
+    screenMode: screenMode,
+    autoRun: autoRun,
+    autoDevice: autoDevice,
+    autoDeviceName: autoDeviceName,
+    autoRanOn: autoRanOn,
+    readVoice: readVoice,
+    replyTone: tone,
+    replyToneNote: note,
+    fullName: fullName,
+    affiliation: affiliation,
+    phone: phone,
+    phoneInSignature: phoneInSignature,
+    closing: closing,
+    signOff: signOff,
+    purpose: purpose,
+    onboarded: onboarded,
   );
 
   static Future<File> get _file async =>
@@ -112,6 +176,27 @@ class AppSettings {
       _ => 'ask',
     },
     replyToneNote: json['replyToneNote'] as String?,
+    fullName: json['fullName'] as String? ?? '',
+    affiliation: json['affiliation'] as String? ?? '',
+    phone: json['phone'] as String? ?? '',
+    phoneInSignature: json['phoneInSignature'] as bool? ?? false,
+    closing: switch (json['closing']) {
+      'wish' => 'wish',
+      'none' => 'none',
+      _ => 'thanks',
+    },
+    signOff: switch (json['signOff']) {
+      'ollim' => 'ollim',
+      'none' => 'none',
+      _ => 'deurim',
+    },
+    purpose: switch (json['purpose']) {
+      'work' => 'work',
+      'school' => 'school',
+      'personal' => 'personal',
+      _ => '',
+    },
+    onboarded: json['onboarded'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
@@ -125,6 +210,14 @@ class AppSettings {
     'readVoice': readVoice,
     'replyTone': replyTone,
     'replyToneNote': replyToneNote,
+    'fullName': fullName,
+    'affiliation': affiliation,
+    'phone': phone,
+    'phoneInSignature': phoneInSignature,
+    'closing': closing,
+    'signOff': signOff,
+    'purpose': purpose,
+    'onboarded': onboarded,
   };
 
   Future<void> save() async =>
@@ -287,19 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     // Saved even when the screen was left meanwhile; only setState needs it.
     final tone = picked == 'past' && note == null ? 'neat' : picked;
-    // copyWith can't null the note: copy any new AppSettings field by hand.
-    final next = AppSettings(
-      listSize: _settings.listSize,
-      checkMinutes: _settings.checkMinutes,
-      screenMode: _settings.screenMode,
-      autoRun: _settings.autoRun,
-      autoDevice: _settings.autoDevice,
-      autoDeviceName: _settings.autoDeviceName,
-      autoRanOn: _settings.autoRanOn,
-      readVoice: _settings.readVoice,
-      replyTone: tone,
-      replyToneNote: note,
-    );
+    final next = _settings.withTone(tone, note);
     if (mounted) setState(() => _settings = next);
     widget.onChanged(next);
   }
