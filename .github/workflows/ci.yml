@@ -42,3 +42,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build ${{ matrix.target }} --debug ${{ matrix.target == 'ios' && '--no-codesign' || '' }}
+      # release 빌드는 R8이 코드를 줄이는 단계가 더 있어서 debug와 따로 깨질 수 있어요(flutter_gemma 때문에
+      # 한 번 깨진 적이 있어요). 키 없이 debug 서명으로 빌드하니 Secrets는 필요 없어요.
+      - if: matrix.target == 'apk'
+        run: flutter build apk --release
