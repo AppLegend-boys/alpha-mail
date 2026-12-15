@@ -1,0 +1,102 @@
+name: Release
+
+# 태그(v1.0.0 같은 이름)를 push하면 서명된 APK를 빌드해 GitHub 릴리즈에 붙여요.
+# 태그는 main에 병합된 커밋에만 달 수 있어요. 서명 키는 저장소 Secrets에 있어요:
+#   ANDROID_KEYSTORE_BASE64  키 파일(.jks)을 base64로 바꾼 값 (base64 -i alpha-mail-release.jks)
+#   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+on:
+  push:
+    tags: ['v*']
+
+env:
+  FLUTTER_VERSION: 3.47.6
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 서명된 APK 빌드와 릴리즈
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 엉뚱한 브랜치의 태그로 공개 릴리즈가 만들어지지 않게, main 안에 있는 커밋인지 확인해요.
+      - name: 태그가 main에 병합된 커밋인지 확인
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::태그 $GITHUB_REF_NAME 의 커밋이 main에 병합되어 있지 않아요. main에 병합한 뒤 태그를 만들어 주세요."
+            exit 1
+          fi
+
+      - name: 서명 키가 있는지 확인
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secrets에 서명 키가 없어요(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). 등록한 뒤 다시 시도해 주세요."
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: 서명 키 파일 만들기
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+
+      # 키 설정이 빠졌을 때 gradle은 debug 키로 대신 서명해요. 그 APK가 공개되지 않게 막아요.
+      - name: 서명이 debug 키가 아닌지 확인
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
+            certs=$("$APKSIGNER" verify --print-certs "$apk")
+            if echo "$certs" | grep -q "CN=Android Debug"; then
+              echo "::error::$apk 가 debug 키로 서명되어 있어요. 릴리즈를 만들지 않아요."
+              exit 1
+            fi
+            echo "$apk 서명 확인됨"
+          done
+
+      - name: 릴리즈 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "release/alpha-mail-$TAG-$abi.apk"
+          done
+          # v1.0.0-rc.1 처럼 -가 들어간 태그는 시험 릴리즈로 표시해요.
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          gh release create "$TAG" release/*.apk --title "Alpha Mail $TAG" --generate-notes --verify-tag $flags
