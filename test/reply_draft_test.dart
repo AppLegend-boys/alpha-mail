@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alpha_mail/mail/mail.dart';
+import 'package:alpha_mail/mail/profile.dart';
 import 'package:alpha_mail/mail/tone.dart';
 import 'package:alpha_mail/screens/settings.dart';
 import 'package:alpha_mail/voice/commands.dart';
@@ -228,5 +229,59 @@ void main() {
     for (final s in ['열 시', '내일', '어제', '세 시']) {
       expect(isFiller(s), isFalse, reason: s);
     }
+  });
+
+  test('replyPrompt ends the examples with the chosen closing', () {
+    final mail = Mail('a', 's', 'b', '짧음', '');
+    final wish = replyPrompt(mail, '좋아요', tone: 't', closing: '좋은 하루 보내세요.');
+    expect(wish, contains('마무리 인사는 "좋은 하루 보내세요."'));
+    expect(wish, contains('보내 드리겠습니다. 좋은 하루 보내세요.\n==='));
+    expect(wish, contains('잘 확인했습니다. 좋은 하루 보내세요.\n'));
+    expect(wish, isNot(contains('감사합니다.')));
+    final none = replyPrompt(mail, '좋아요', tone: 't', closing: '');
+    expect(none, contains('마무리 인사 줄은 쓰지 마세요.'));
+    expect(none, isNot(contains('마무리 인사는')));
+    expect(none, isNot(contains('마무리 인사로 끝나는')));
+    expect(none, isNot(contains('감사합니다.')));
+    expect(none, contains('보내 드리겠습니다.\n==='));
+    expect(none, contains('잘 확인했습니다.\n'));
+    final plain = replyPrompt(mail, '좋아요', tone: 't');
+    expect(plain, contains('보내 드리겠습니다. 감사합니다.\n==='));
+    expect(plain, isNot(contains('용도:')));
+  });
+
+  test('replyPrompt carries the purpose and never a name', () {
+    final mail = Mail('a', 's', 'b', '짧음', '');
+    final p = replyPrompt(
+      mail,
+      '좋아요',
+      tone: 't',
+      closing: closingPhrase('wish'),
+      purpose: purposeNote('work'),
+    );
+    expect(p, contains('용도: 업무 메일이라 격식 있게.'));
+    for (final q in [p, replyPrompt(mail, '좋아요', tone: 't', closing: '')]) {
+      expect(q, isNot(contains('박건우')));
+      expect(q, isNot(contains('드림')));
+      expect(q, contains('서명이나 보내는 사람의 이름은 쓰지 마세요.'));
+    }
+  });
+
+  test('outgoingReply signs once, and not at all without a name', () {
+    const s = AppSettings(fullName: '박건우', affiliation: '경영지원팀 대리');
+    final once = outgoingReply('안녕하세요.', s);
+    expect(once, '안녕하세요.\n\n박건우 드림\n경영지원팀 대리');
+    expect(outgoingReply(once, s), once);
+    expect(outgoingReply('안녕하세요.', const AppSettings()), '안녕하세요.');
+    expect(
+      outgoingReply('안녕하세요.', const AppSettings(fullName: '  ')),
+      '안녕하세요.',
+    );
+    const p = AppSettings(fullName: '박건우', phone: '010', signOff: 'none');
+    expect(outgoingReply('a', p), 'a\n\n박건우');
+    expect(
+      outgoingReply('a', p.copyWith(phoneInSignature: true)),
+      'a\n\n박건우\n010',
+    );
   });
 }

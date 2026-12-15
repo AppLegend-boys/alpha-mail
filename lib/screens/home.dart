@@ -9,6 +9,8 @@ import '../bluetooth.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
+import '../mail/profile.dart';
+import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -19,6 +21,7 @@ import 'connect.dart';
 import 'help.dart';
 import 'mail_list.dart';
 import 'mail_view.dart';
+import 'onboarding.dart';
 import 'settings.dart';
 import 'voice_home.dart';
 import 'voice_settings.dart';
@@ -61,6 +64,10 @@ class _HomeScreenState extends State<HomeScreen> {
   /// them instead of leaving the app.
   int _open = 0;
 
+  /// The first-run onboarding is open; the dock hides, since its tabs go
+  /// home and would close it without a skip.
+  bool _onboarding = false;
+
   /// The screen [_push] opened last, for [_reopen].
   Route<void>? _top;
 
@@ -90,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final state in [_speech, _downloads, _inbox]) {
       state.addListener(_rebuild);
     }
+    _inbox.addListener(_syncOwnAddresses);
     if (!isDesktop) {
       _bluetooth = Bluetooth.changes.listen((_) => _autoRun(), onError: (_) {});
       _lifecycle = AppLifecycleListener(onResume: _autoRun);
@@ -106,15 +114,42 @@ class _HomeScreenState extends State<HomeScreen> {
     AppSettings.load().then((settings) {
       if (!mounted) return;
       setState(() => _settings = settings);
+      _syncOwnAddresses();
       Reader.instance.voice.value = settings.readVoice;
       _inbox.checkEvery(settings.checkMinutes);
+      // Only here, once: saves from the onboarding itself don't reopen it.
+      // Before _autoRun, so [_open] already holds it back.
+      if (!settings.onboarded) _openOnboarding();
       _autoRun();
     });
+  }
+
+  /// Over home until finished, skipped or backed out of (then it comes back
+  /// next launch); [_push] counts it in [_open], so 자동 실행 waits.
+  Future<void> _openOnboarding() async {
+    setState(() => _onboarding = true);
+    await _push(
+      // Rebuilt as accounts are linked, so step 3 and 4 see them.
+      ListenableBuilder(
+        listenable: _inbox,
+        builder: (context, _) => OnboardingScreen(
+          settings: _settings,
+          onChanged: _saveSettings,
+          accounts: _inbox.accounts,
+          onConnect: () => _push(_providerScreen(const ['처음 설정'])),
+          // Its own route's navigator, whichever [_push] used.
+          onDone: () => Navigator.of(context).pop(),
+          summaryReady: () => Summarizer.instance.installed,
+        ),
+      ),
+    );
+    if (mounted) setState(() => _onboarding = false);
   }
 
   void _saveSettings(AppSettings settings) {
     setState(() => _settings = settings);
     settings.save();
+    _syncOwnAddresses();
     Reader.instance.voice.value = settings.readVoice;
     _inbox.checkEvery(settings.checkMinutes);
   }
@@ -214,8 +249,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Hands the voice the user's addresses and call name, so it says their
+  /// name or "내 메일 주소" for them.
+  void _syncOwnAddresses() {
+    Reader.instance.ownAddresses = {
+      for (final a in _inbox.accounts) a.address.toLowerCase(),
+    };
+    Reader.instance.callName = callName(_settings.fullName);
+  }
+
   @override
   void dispose() {
+    _inbox.removeListener(_syncOwnAddresses);
     _bluetooth?.cancel();
     _lifecycle?.dispose();
     Reader.instance.speaking.removeListener(_keepAwake);
@@ -1006,6 +1051,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           accounts: _inbox.accounts,
                           speech: _speech,
                           blanks: blanks,
+                          signature: signatureOf(_settings),
                         ),
                       ),
                       settings: _settings,
@@ -1031,6 +1077,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Voice home has its own buttons and the mic, so no dock over it.
     final showBar =
         !isDesktop &&
+        !_onboarding &&
         !(voice && _open == 0) &&
         MediaQuery.viewInsetsOf(context).bottom == 0;
     // This context sits above the SafeArea, so drop the status bar again

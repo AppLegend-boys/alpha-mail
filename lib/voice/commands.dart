@@ -172,12 +172,15 @@ bool _sameDay(DateTime a, DateTime b) =>
 
 /// Asks Gemma for a business reply to [mail] from what the user [said], in
 /// [tone], with a `[blank]` and a question for each fact not said; or, with
-/// [previous], for that draft changed the way the user asked.
+/// [previous], for that draft changed the way the user asked. [closing] is
+/// the closing line ('' for none) and [purpose] a hint; no name ever goes in.
 String replyPrompt(
   Mail mail,
   String said, {
   required String tone,
   ReplyDraft? previous,
+  String closing = '감사합니다.',
+  String purpose = '',
 }) {
   final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
   final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
@@ -185,8 +188,14 @@ String replyPrompt(
       ? '사용자가 답장으로 하고 싶은 말: $said\n'
       : '지금 답장 초안:\n${previous.text}\n\n사용자가 이렇게 고쳐 달래요: $said\n'
             '이미 채워진 값은 그대로 두고, 새 빈칸은 만들지 마세요.\n';
+  final end = closing.isEmpty ? '' : ' $closing';
+  final finish = closing.isEmpty
+      ? '마무리 인사 줄은 쓰지 마세요'
+      : '마무리 인사는 "$closing"로 끝내세요';
   return '받은 메일에 보낼 답장 본문을 한국어로 써 주세요. '
-      '말투: $tone. 인사로 시작해 마무리 인사로 끝나는 비즈니스 답장으로, '
+      '말투: $tone. '
+      '${purpose.isEmpty ? '' : '용도: $purpose. '}'
+      '인사로 시작하는 비즈니스 답장으로, $finish. '
       '사용자가 한 말을 풀어서 쓰세요. '
       '사용자가 말하지 않은 사실(시간, 날짜, 숫자 등)은 지어내지 말고 '
       '[시간]처럼 대괄호 한 덩어리 빈칸으로 두세요. '
@@ -196,10 +205,10 @@ String replyPrompt(
       '출력 형식: 본문, 그다음 줄에 ===만 쓰고, 빈칸마다 한 줄씩 '
       '"[라벨] 질문"을 쓰세요. 빈칸이 없으면 ===와 질문은 쓰지 마세요.\n'
       '예 1) 사용자: "내일 보낼게요"\n'
-      '안녕하세요. 내일 [시간]까지 보내 드리겠습니다. 감사합니다.\n===\n'
+      '안녕하세요. 내일 [시간]까지 보내 드리겠습니다.$end\n===\n'
       '[시간] 몇 시까지라고 할까요?\n'
       '예 2) 사용자: "확인했어요"\n'
-      '안녕하세요. 보내 주신 메일 잘 확인했습니다. 감사합니다.\n\n'
+      '안녕하세요. 보내 주신 메일 잘 확인했습니다.$end\n\n'
       '$ask\n'
       '받은 메일\n보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
 }

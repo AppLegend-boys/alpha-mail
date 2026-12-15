@@ -34,6 +34,18 @@ String toneNotePrompt(List<String> sentSnippets) {
       '설명만 답하세요. 말투를 알 수 없으면 \'정중한 존댓말\'이라고만 답하세요.';
 }
 
+/// [s] with 답장 말투 [choice] and the old note dropped. 'past' makes a new
+/// note from the first account's sent mail, or falls back to 'neat'.
+Future<AppSettings> chooseTone(
+  AppSettings s,
+  String choice,
+  List<MailAccount> accounts,
+) async {
+  if (choice != 'past') return s.withTone(choice, null);
+  final note = accounts.isEmpty ? null : await makeToneNote(accounts.first);
+  return s.withTone(note == null ? 'neat' : 'past', note);
+}
+
 /// A one-line note on how the user writes, from their last sent mails, by
 /// Gemma on the phone. Null if there are none, it fails, or the note fails
 /// [toneNoteProblem]. The mails themselves are never returned.

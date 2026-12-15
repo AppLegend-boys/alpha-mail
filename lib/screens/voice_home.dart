@@ -7,6 +7,7 @@ import '../mail/bundle.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
+import '../mail/profile.dart';
 import '../mail/search.dart';
 import '../mail/summary.dart';
 import '../mail/tone.dart';
@@ -1067,6 +1068,8 @@ class _VoiceHomeState extends State<VoiceHome> {
             _replyTo!,
             said,
             tone: _tone ?? toneFor(widget.settings),
+            closing: closingPhrase(widget.settings.closing),
+            purpose: purposeNote(widget.settings.purpose),
             previous: previous == null
                 ? null
                 : ReplyDraft(text: previous, blanks: const []),
@@ -1187,7 +1190,12 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!mounted || run != _run) return;
     _run++;
     setState(() => _step = VoiceStep.idle);
-    widget.onReplyDraft(_replyTo!, _draftText, blanksIn(_draftText));
+    // Signed only here and when sent: _draftText stays unsigned for 다시·고치기.
+    widget.onReplyDraft(
+      _replyTo!,
+      outgoingReply(_draftText, widget.settings),
+      blanksIn(_draftText),
+    );
   }
 
   /// Reads the draft with the mic off, so its own "보내" can't send it,
@@ -1199,7 +1207,11 @@ class _VoiceHomeState extends State<VoiceHome> {
       _step = VoiceStep.confirming;
     });
     await _stopMic();
-    final problem = await _reader.speak('이렇게 보낼게요.\n$_draftText\n보낼까요?');
+    final signed = outgoingReply(_draftText, widget.settings) != _draftText;
+    final problem = await _reader.speak(
+      '이렇게 보낼게요.\n$_draftText\n'
+      '${signed ? '서명은 자동으로 붙어요.\n' : ''}보낼까요?',
+    );
     if (!mounted || run != _run) return;
     if (problem != null && problem != Reader.cut) showProblem(context, problem);
     _misses = 0;
@@ -1234,7 +1246,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       await account.send(
         to: mail.address,
         subject: replySubject(mail.subject),
-        text: _draftText,
+        text: outgoingReply(_draftText, widget.settings),
         replyTo: mail,
       );
     } catch (e) {

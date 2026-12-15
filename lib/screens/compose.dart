@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../mail/profile.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
 import '../voice/reply_draft.dart';
@@ -57,6 +58,7 @@ class ComposeScreen extends StatefulWidget {
     this.speech,
     this.byVoice = false,
     this.blanks = const [],
+    this.signature = '',
   });
 
   final List<String> from;
@@ -76,6 +78,10 @@ class ComposeScreen extends StatefulWidget {
 
   /// Blanks like `[시간]` the draft still has to fill before it can go.
   final List<String> blanks;
+
+  /// The user's signature at the end of a handed-over draft: dictation goes
+  /// above it and the read-back skips it.
+  final String signature;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -240,7 +246,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final s = _speech!;
     switch (_step) {
       case _Step.dictating:
-        _body.text = '$_base ${s.heard}'.trim();
+        _body.text = addDictation(_base, s.heard, widget.signature);
         if (s.heard.isNotEmpty) _dictated = true;
       case _Step.confirming when s.heard.isNotEmpty:
         _answer(s.heard);
@@ -273,8 +279,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
       return _stopSaying('받는 사람 주소를 입력해 주세요.');
     }
     // The recipient is read out too: a misheard name must not slip by.
+    final to = recipientForSpeech(_address, answering: widget.mail);
+    final whole = _body.text.trim();
+    final body = stripSignature(whole, widget.signature);
     if (!await _say(
-      '$_address에게 이렇게 보낼게요. ${_body.text.trim()}. '
+      '$to에게 이렇게 보낼게요. $body. '
+      '${body == whole ? '' : '서명은 자동으로 붙어요. '}'
       '보낼까요? 보내, 다시, 취소 중에 말씀해 주세요.',
     )) {
       return;

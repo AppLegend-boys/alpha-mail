@@ -10,6 +10,7 @@ import '../mail/mail_account.dart';
 import '../mail/tone.dart';
 import '../widgets.dart';
 import 'help.dart';
+import 'my_info.dart';
 
 /// Choices from 앱 설정, kept in a JSON file in the app's support folder.
 class AppSettings {
@@ -24,6 +25,14 @@ class AppSettings {
     this.readVoice = 0,
     this.replyTone = 'ask',
     this.replyToneNote,
+    this.fullName = '',
+    this.affiliation = '',
+    this.phone = '',
+    this.phoneInSignature = false,
+    this.closing = 'thanks',
+    this.signOff = 'deurim',
+    this.purpose = '',
+    this.onboarded = false,
   });
 
   /// Mails per account in a mail list.
@@ -53,6 +62,24 @@ class AppSettings {
   /// One line about how the user writes, made from sent mail (lib/mail/tone.dart).
   final String? replyToneNote;
 
+  /// 내 정보 (lib/mail/profile.dart): kept only on this device.
+  final String fullName;
+  final String affiliation;
+  final String phone;
+  final bool phoneInSignature;
+
+  /// 마무리 인사: 'thanks', 'wish' or 'none'.
+  final String closing;
+
+  /// 서명 끝말: 'deurim', 'ollim' or 'none'.
+  final String signOff;
+
+  /// 용도: '', 'work', 'school' or 'personal'.
+  final String purpose;
+
+  /// The first-run onboarding was finished or skipped.
+  final bool onboarded;
+
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
       autoRun && autoDevice != null && autoRanOn != dayKey(now);
@@ -70,6 +97,14 @@ class AppSettings {
     int? readVoice,
     String? replyTone,
     String? replyToneNote,
+    String? fullName,
+    String? affiliation,
+    String? phone,
+    bool? phoneInSignature,
+    String? closing,
+    String? signOff,
+    String? purpose,
+    bool? onboarded,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -81,6 +116,36 @@ class AppSettings {
     readVoice: readVoice ?? this.readVoice,
     replyTone: replyTone ?? this.replyTone,
     replyToneNote: replyToneNote ?? this.replyToneNote,
+    fullName: fullName ?? this.fullName,
+    affiliation: affiliation ?? this.affiliation,
+    phone: phone ?? this.phone,
+    phoneInSignature: phoneInSignature ?? this.phoneInSignature,
+    closing: closing ?? this.closing,
+    signOff: signOff ?? this.signOff,
+    purpose: purpose ?? this.purpose,
+    onboarded: onboarded ?? this.onboarded,
+  );
+
+  /// A new 답장 말투; copyWith can't null the note, so everything is copied by hand.
+  AppSettings withTone(String tone, String? note) => AppSettings(
+    listSize: listSize,
+    checkMinutes: checkMinutes,
+    screenMode: screenMode,
+    autoRun: autoRun,
+    autoDevice: autoDevice,
+    autoDeviceName: autoDeviceName,
+    autoRanOn: autoRanOn,
+    readVoice: readVoice,
+    replyTone: tone,
+    replyToneNote: note,
+    fullName: fullName,
+    affiliation: affiliation,
+    phone: phone,
+    phoneInSignature: phoneInSignature,
+    closing: closing,
+    signOff: signOff,
+    purpose: purpose,
+    onboarded: onboarded,
   );
 
   static Future<File> get _file async =>
@@ -112,6 +177,27 @@ class AppSettings {
       _ => 'ask',
     },
     replyToneNote: json['replyToneNote'] as String?,
+    fullName: json['fullName'] as String? ?? '',
+    affiliation: json['affiliation'] as String? ?? '',
+    phone: json['phone'] as String? ?? '',
+    phoneInSignature: json['phoneInSignature'] as bool? ?? false,
+    closing: switch (json['closing']) {
+      'wish' => 'wish',
+      'none' => 'none',
+      _ => 'thanks',
+    },
+    signOff: switch (json['signOff']) {
+      'ollim' => 'ollim',
+      'none' => 'none',
+      _ => 'deurim',
+    },
+    purpose: switch (json['purpose']) {
+      'work' => 'work',
+      'school' => 'school',
+      'personal' => 'personal',
+      _ => '',
+    },
+    onboarded: json['onboarded'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
@@ -125,11 +211,40 @@ class AppSettings {
     'readVoice': readVoice,
     'replyTone': replyTone,
     'replyToneNote': replyToneNote,
+    'fullName': fullName,
+    'affiliation': affiliation,
+    'phone': phone,
+    'phoneInSignature': phoneInSignature,
+    'closing': closing,
+    'signOff': signOff,
+    'purpose': purpose,
+    'onboarded': onboarded,
   };
 
-  Future<void> save() async =>
-      (await _file).writeAsString(jsonEncode(toJson()));
+  Future<void> save() => saveTo(_file);
+
+  /// One write at a time: 내 정보 saves on every keystroke, and overlapping
+  /// writes could leave a longer earlier one's tail, breaking the JSON.
+  static Future<void> _saving = Future.value();
+
+  @visibleForTesting
+  Future<void> saveTo(Future<File> file) {
+    final text = jsonEncode(toJson());
+    // A failed write mustn't stop the ones after it.
+    return _saving = _saving
+        .then((_) async {
+          await (await file).writeAsString(text);
+        })
+        .catchError((Object _) {});
+  }
 }
+
+/// 답장 말투 choices, for 설정 and the onboarding.
+const toneNames = {
+  'ask': '처음 쓸 때 물어봄',
+  'neat': '단정한 말투',
+  'past': '전에 보낸 메일 말투',
+};
 
 /// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.
 class SettingsScreen extends StatefulWidget {
@@ -235,12 +350,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (go == true) await Bluetooth.allowLaunch();
   }
 
-  static const _toneNames = {
-    'ask': '처음 쓸 때 물어봄',
-    'neat': '단정한 말투',
-    'past': '전에 보낸 메일 말투',
-  };
-
   /// A pick drops the old note; '전에 보낸 메일 말투' makes a new one from the
   /// first account's sent mail, or falls back to 단정한 말투.
   bool _busy = false;
@@ -253,7 +362,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context) => SimpleDialog(
         title: const Text('답장 말투'),
         children: [
-          for (final e in _toneNames.entries)
+          for (final e in toneNames.entries)
             if (e.key != 'past' || canPast)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, e.key),
@@ -263,7 +372,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (picked == null || !mounted) return;
-    String? note;
+    AppSettings chosen;
     if (picked == 'past') {
       _busy = true;
       final messenger = ScaffoldMessenger.of(context);
@@ -274,32 +383,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
       try {
-        note = await makeToneNote(widget.accounts.first);
+        chosen = await chooseTone(_settings, picked, widget.accounts);
       } finally {
         _busy = false;
         messenger.hideCurrentSnackBar();
       }
-      if (note == null) {
+      if (chosen.replyTone != 'past') {
         messenger.showSnackBar(
           const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
         );
       }
+    } else {
+      chosen = await chooseTone(_settings, picked, widget.accounts);
     }
     // Saved even when the screen was left meanwhile; only setState needs it.
-    final tone = picked == 'past' && note == null ? 'neat' : picked;
-    // copyWith can't null the note: copy any new AppSettings field by hand.
-    final next = AppSettings(
-      listSize: _settings.listSize,
-      checkMinutes: _settings.checkMinutes,
-      screenMode: _settings.screenMode,
-      autoRun: _settings.autoRun,
-      autoDevice: _settings.autoDevice,
-      autoDeviceName: _settings.autoDeviceName,
-      autoRanOn: _settings.autoRanOn,
-      readVoice: _settings.readVoice,
-      replyTone: tone,
-      replyToneNote: note,
-    );
+    // Onto the current settings, so changes made while it ran are kept.
+    final next = _settings.withTone(chosen.replyTone, chosen.replyToneNote);
     if (mounted) setState(() => _settings = next);
     widget.onChanged(next);
   }
@@ -356,12 +455,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             MenuRow(
+              '내 정보',
+              _settings.fullName.isEmpty ? '아직 없어요' : _settings.fullName,
+              icon: Icons.person_outline_rounded,
+              onTap: () =>
+                  _open(MyInfoScreen(settings: _settings, onChanged: _set)),
+            ),
+            MenuRow(
               '답장 말투',
               switch ((_settings.replyTone, _settings.replyToneNote)) {
                 // The kept note is shown, so it's plain what was saved.
                 ('past', final note?) =>
-                  '${_toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
-                _ => _toneNames[_settings.replyTone] ?? _toneNames['ask']!,
+                  '${toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
+                _ => toneNames[_settings.replyTone] ?? toneNames['ask']!,
               },
               icon: Icons.edit_note_rounded,
               onTap: _pickTone,
