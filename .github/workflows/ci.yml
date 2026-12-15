@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+env:
+  FLUTTER_VERSION: 3.47.6
+
+jobs:
+  check:
+    name: 분석 · 테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build:
+    name: ${{ matrix.target }} 빌드
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: apk
+          - os: macos-latest
+            target: ios
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ${{ matrix.target }} --debug ${{ matrix.target == 'ios' && '--no-codesign' || '' }}
+      # release 빌드는 R8이 코드를 줄이는 단계가 더 있어서 debug와 따로 깨질 수 있어요(flutter_gemma 때문에
+      # 한 번 깨진 적이 있어요). 키 없이 debug 서명으로 빌드하니 Secrets는 필요 없어요.
+      - if: matrix.target == 'apk'
+        run: flutter build apk --release

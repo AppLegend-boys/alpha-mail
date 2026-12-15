@@ -1,0 +1,259 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import '../mail/mail.dart';
+import '../mail/search.dart';
+import '../mail/summary.dart';
+import '../screens/mail_view.dart' show isPreviousCommand, isSkipCommand, tight;
+import 'reply_draft.dart';
+
+/// The few words the voice home takes on its own, without asking Gemma:
+/// the ones that can't wait for it, and the ones a mail going out must
+/// never hang on a model's guess.
+enum Quick { stop, next, previous, send, cancel, again }
+
+/// [confirming] is the "보낼까요?" step of a spoken reply, the only time
+/// 보내·취소·다시 count. They count only said alone, so "4시로 보내자" or
+/// "보내 주신 거" goes to Gemma as a change instead of sending.
+Quick? quickCommand(String said, {bool confirming = false}) {
+  said = tight(said);
+  if (_stop.hasMatch(said)) return Quick.stop;
+  if (!confirming) {
+    if (isSkipCommand(said)) return Quick.next;
+    return isPreviousCommand(said) ? Quick.previous : null;
+  }
+  if (_bare('보내').hasMatch(said)) return Quick.send;
+  if (_bare('취소').hasMatch(said)) return Quick.cancel;
+  if (_bare('다시').hasMatch(said)) return Quick.again;
+  return null;
+}
+
+// Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
+// or "그만두기로" in it must not stop the reading.
+final _stop = RegExp(r'^(그만|멈춰)(해|해요|해줘|요|줘|읽어|읽어줘|읽어요)?[.!?]?$');
+RegExp _bare(String word) => RegExp('^$word(요|해|해줘|줘)?[.!?]?\$');
+
+/// What Gemma understood a sentence to ask for.
+enum IntentAction { read, later, reply, stop, next, previous, search, none }
+
+class VoiceIntent {
+  const VoiceIntent({
+    required this.action,
+    this.mails,
+    this.content,
+    this.query,
+  });
+
+  final IntentAction action;
+
+  /// The listed mails to read, by number, in Gemma's order; null reads
+  /// the unread ones as they come.
+  final List<int>? mails;
+
+  /// What to say in a reply, when it came with the request.
+  final String? content;
+
+  /// What to look for, for [IntentAction.search].
+  final MailQuery? query;
+}
+
+/// Gemma's answer as an intent, or null when it isn't the JSON asked for.
+VoiceIntent? parseIntent(String output) {
+  final start = output.indexOf('{');
+  final end = output.lastIndexOf('}');
+  if (start < 0 || end < start) return null;
+  try {
+    final json = jsonDecode(output.substring(start, end + 1));
+    if (json is! Map) return null;
+    final action = IntentAction.values.asNameMap()[json['action']];
+    if (action == null) return null;
+    if (action == IntentAction.search) {
+      final query = MailQuery.fromJson(Map<String, dynamic>.from(json));
+      // Nothing to ask the server: a search with no query, so the app asks
+      // what to look for.
+      return VoiceIntent(action: action, query: query.isEmpty ? null : query);
+    }
+    final mails = json['mails'];
+    final content = json['content'];
+    return VoiceIntent(
+      action: action,
+      mails: mails is List ? mails.whereType<int>().toList() : null,
+      content: content is String && content.trim().isNotEmpty
+          ? content.trim()
+          : null,
+    );
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The [listed] mails Gemma [picked], skipping numbers that aren't there.
+List<Mail> pickMails(List<Mail> listed, List<int> picked) => [
+  for (final i in {...picked})
+    if (i >= 0 && i < listed.length) listed[i],
+];
+
+/// Gemma reads [mails] itself and picks by number, so "네이버만",
+/// "오늘 온 거" or "민지 메일" need no rule each. The first [unread] are
+/// unread; the rest were read in this conversation.
+String intentPrompt(
+  String said, {
+  required List<Mail> mails,
+  required int unread,
+  required bool reading,
+  required DateTime now,
+  List<String> senders = const [],
+}) {
+  String day(DateTime? d) => d == null
+      ? ''
+      : _sameDay(d, now)
+      ? '오늘'
+      : _sameDay(d, now.subtract(const Duration(days: 1)))
+      ? '어제'
+      : '${d.month}월 ${d.day}일';
+  final list = [
+    for (final (i, m) in mails.indexed)
+      [
+        '$i. ${m.account?.service.label ?? ''}',
+        m.from,
+        m.subject,
+        day(m.date?.toLocal()),
+        if (i >= unread) '이미 읽음',
+      ].join(' · '),
+  ].join('\n');
+  // Examples, not a "true|false" template: given one, Gemma filled every
+  // key and "네이버만" came back as only today's mail.
+  return '메일을 소리로 읽어 주는 앱이에요. 사용자가 한 말을 아래 예시처럼 JSON 한 줄로만 '
+      '바꿔 주세요. 설명은 쓰지 마세요.\n'
+      '사용자의 말은 음성인식으로 받아 적은 것이라 소리가 비슷한 다른 말로 '
+      '잘못 적혀 있을 수 있어요. 예를 들어 "이거줘"는 "읽어 줘", '
+      '"네이버 메 말"은 "네이버 메일"일 수 있고, "그만"은 "구만", "그 마", '
+      '"다음"은 "다 음", "이전"은 "이 전"처럼 적힐 수 있으니 소리를 떠올려 뜻을 짐작하세요.\n\n'
+      '예시 메일 목록:\n'
+      '0. 네이버 메일 · 김민지 · 회의 일정 · 어제\n'
+      '1. Gmail · 쿠팡 · 배송 안내 · 오늘\n'
+      '2. 네이버 메일 · 박서준 · 견적서 · 오늘 · 이미 읽음\n'
+      '예시:\n'
+      '"응 읽어 줘" → {"action":"read"}\n'
+      '"네이버 메일만 읽어 줘" → {"action":"read","mails":[0]}\n'
+      '"지메일로 바꿔 줘" → {"action":"read","mails":[1]}\n'
+      '"지메일부터 읽어 줘" → {"action":"read","mails":[1,0]}\n'
+      '"오늘 온 거 읽어 줘" → {"action":"read","mails":[1]}\n'
+      '"처음부터 다시" → {"action":"read","mails":[0,1,2]}\n'
+      '"박서준 메일 읽어 줘" → {"action":"read","mails":[2]}\n'
+      '"아웃룩 메일 읽어 줘" → {"action":"read","mails":[]}\n'
+      '"김민지가 보낸 메일만 볼 수 있어?" → {"action":"search","from":"김민지"}\n'
+      '"한 달 전쯤에 김민지한테 온 메일 찾아줘" → '
+      '{"action":"search","from":"김민지","aroundDaysAgo":30}\n'
+      '"견적서 관련된 메일 찾아줘" → '
+      '{"action":"search","keywords":["견적서","견적"]}\n'
+      '"지난주에 온 거" → {"action":"search","newerThanDays":7}\n'
+      '"나중에 할게" → {"action":"later"}\n'
+      '"그만" → {"action":"stop"}\n'
+      '"다음 메일" → {"action":"next"}\n'
+      '"이전 메일" → {"action":"previous"}\n'
+      '"답장해 줘" → {"action":"reply"}\n'
+      '"괜찮다고 보내자" → {"action":"reply","content":"괜찮다"}\n'
+      '"내일 보내겠다고 답장해 줘" → {"action":"reply","content":"내일 보내겠다"}\n'
+      '메일을 찾아 달라는 말은 search로, 날짜는 며칠 전인지로만 쓰고 계산하지 마세요.\n'
+      '앱에게 하는 말이 아니면(다른 사람과의 대화, 앱이 읽어 준 메일 문장) '
+      '→ {"action":"none"}\n'
+      '이미 읽은 메일은 사용자가 처음부터, 다시, 또는 그 메일을 콕 집어 말할 때만 고르세요.\n\n'
+      '${senders.isEmpty ? '' : '아는 보낸 사람: ${senders.join(', ')}\n'
+                '보낸 사람 이름은 이 중 가장 비슷한 것으로, 없으면 들은 그대로 쓰세요.\n'}'
+      '지금 메일 목록:\n$list\n'
+      '지금 상태: ${reading ? '메일을 읽어 주는 중' : '읽어 드릴지 묻는 중'}\n'
+      '사용자: "$said" →';
+}
+
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// Asks Gemma for a business reply to [mail] from what the user [said], in
+/// [tone], with a `[blank]` and a question for each fact not said; or, with
+/// [previous], for that draft changed the way the user asked. [closing] is
+/// the closing line ('' for none) and [purpose] a hint; no name ever goes in.
+String replyPrompt(
+  Mail mail,
+  String said, {
+  required String tone,
+  ReplyDraft? previous,
+  String closing = '감사합니다.',
+  String purpose = '',
+}) {
+  final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
+  final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
+  final ask = previous == null
+      ? '사용자가 답장으로 하고 싶은 말: $said\n'
+      : '지금 답장 초안:\n${previous.text}\n\n사용자가 이렇게 고쳐 달래요: $said\n'
+            '이미 채워진 값은 그대로 두고, 새 빈칸은 만들지 마세요.\n';
+  final end = closing.isEmpty ? '' : ' $closing';
+  final finish = closing.isEmpty
+      ? '마무리 인사 줄은 쓰지 마세요'
+      : '마무리 인사는 "$closing"로 끝내세요';
+  return '받은 메일에 보낼 답장 본문을 한국어로 써 주세요. '
+      '말투: $tone. '
+      '${purpose.isEmpty ? '' : '용도: $purpose. '}'
+      '인사로 시작하는 비즈니스 답장으로, $finish. '
+      '사용자가 한 말을 풀어서 쓰세요. '
+      '사용자가 말하지 않은 사실(시간, 날짜, 숫자 등)은 지어내지 말고 '
+      '[시간]처럼 대괄호 한 덩어리 빈칸으로 두세요. '
+      '서명이나 보내는 사람의 이름은 쓰지 마세요. '
+      '사용자의 말이 받은 메일의 제안에 대한 답일 때만 그 제안을 되받아 쓰세요. '
+      '마크다운, 제목, 따옴표, 설명은 쓰지 마세요.\n'
+      '출력 형식: 본문, 그다음 줄에 ===만 쓰고, 빈칸마다 한 줄씩 '
+      '"[라벨] 질문"을 쓰세요. 빈칸이 없으면 ===와 질문은 쓰지 마세요.\n'
+      '예 1) 사용자: "내일 보낼게요"\n'
+      '안녕하세요. 내일 [시간]까지 보내 드리겠습니다.$end\n===\n'
+      '[시간] 몇 시까지라고 할까요?\n'
+      '예 2) 사용자: "확인했어요"\n'
+      '안녕하세요. 보내 주신 메일 잘 확인했습니다.$end\n\n'
+      '$ask\n'
+      '받은 메일\n보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
+}
+
+/// "Re: " once, like every mail app.
+String replySubject(String subject) =>
+    subject.toLowerCase().startsWith('re:') ? subject : 'Re: $subject';
+
+/// What Gemma makes of [said] where no mail list is needed: while a mail is
+/// being read ([reading]) or when asked whether to read. Null when it isn't
+/// installed, fails, or gives no action.
+Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
+  try {
+    if (!await Summarizer.instance.installed) return null;
+    final out = await Summarizer.instance.complete(
+      intentPrompt(
+        said,
+        mails: const [],
+        unread: 0,
+        reading: reading,
+        now: DateTime.now(),
+      ),
+    );
+    return parseIntent(out)?.action;
+  } catch (e) {
+    debugPrint('Gemma could not judge "$said": $e');
+    return null;
+  }
+}
+
+/// Why a reply draft from Gemma must not be read back (for the log), or null
+/// when it is fine.
+String? draftProblem(String text) {
+  final t = text.trim();
+  if (t.length < 2) return '너무 짧음';
+  if (t.length > 600) return '너무 김';
+  if ('"\'“‘`'.contains(t[0])) return '따옴표로 시작';
+  if (t.contains(RegExp(r'\*\*|`|^#', multiLine: true))) return '마크다운';
+  if (RegExp(r'^(초안|답장)\s*:').hasMatch(t)) return '머리말';
+  // Addresses and links are Latin by nature; they don't make a draft foreign.
+  final words = t
+      .replaceAll(RegExp(r'\[[^\[\]\n]+\]'), '')
+      .replaceAll(RegExp(r'\S+@\S+\.[A-Za-z]+|https?://\S+'), '');
+  final ko = RegExp(r'[가-힣]').allMatches(words).length;
+  final en = RegExp(r'[A-Za-z]').allMatches(words).length;
+  if (ko == 0 || ko * 2 < ko + en) return '한글이 아님';
+  return null;
+}
