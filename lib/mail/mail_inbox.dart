@@ -81,6 +81,45 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     );
   }
 
+  /// The unread mail to read after [done]: what arrived since, then up to
+  /// 20 per account older than the oldest of [done] there (the page fetched
+  /// at launch holds only the newest 20). [done] and ads left out, important
+  /// first.
+  // shortcut: older pages aren't run through the importance model, so an ad
+  // it would have caught can be read; judge them too if that annoys.
+  Future<List<Mail>> more(List<Mail> done) async {
+    final seen = {for (final m in done) mailKey(m)};
+    await refresh();
+    final older = await Future.wait([
+      for (final a in accounts)
+        if (_oldestUid(done, a) case final before?)
+          a
+              .fetchUnread(before: before)
+              .then(
+                (u) => u.mails,
+                onError: (Object e) {
+                  debugPrint('Older unread on ${a.address} failed: $e');
+                  return const <Mail>[];
+                },
+              ),
+    ]);
+    return readOrder([
+      for (final m in mergeFound([mails, ...older], limit: 1 << 30))
+        if (seen.add(mailKey(m))) m,
+    ]);
+  }
+
+  static int? _oldestUid(List<Mail> mails, MailAccount account) {
+    int? oldest;
+    for (final m in mails) {
+      if (m.account?.address != account.address) continue;
+      if (m.uid case final uid? when oldest == null || uid < oldest) {
+        oldest = uid;
+      }
+    }
+    return oldest;
+  }
+
   /// What gets read aloud: important first, without ads.
   List<Mail> get toRead => readOrder(mails);
 

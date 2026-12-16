@@ -54,7 +54,7 @@ class BriefingScreen extends StatefulWidget {
     this.onRead,
     this.autoRead = true,
     this.speech,
-    this.onAllRead,
+    this.onMore,
     this.settings,
   });
 
@@ -76,9 +76,9 @@ class BriefingScreen extends StatefulWidget {
   /// where the user may just be looking.
   final bool autoRead;
 
-  /// Called after the last mail was read aloud, as the screen closes, so
-  /// whoever opened it can offer the next unread ones.
-  final VoidCallback? onAllRead;
+  /// The next unread mails once the last of [mails] was read, given what
+  /// was read; read on without asking. Null ends there.
+  final Future<List<Mail>> Function(List<Mail> done)? onMore;
 
   @override
   State<BriefingScreen> createState() => _BriefingScreenState();
@@ -96,7 +96,7 @@ class _BriefingScreenState extends State<BriefingScreen>
       : [
           for (final m in widget.mails) [m],
         ];
-  late final List<Mail> _mails = [for (final unit in _units) ...unit];
+  late final _mails = [for (final unit in _units) ...unit];
 
   /// Bundles not yet answered about, by their first mail.
   late final Map<Mail, List<Mail>> _bundles = {
@@ -348,7 +348,13 @@ class _BriefingScreenState extends State<BriefingScreen>
       final each = _answering
           ? bundleAnswer(said)
           : (isSkipCommand(said) ? false : null);
-      if (each != null) _answer(each);
+      if (each != null) return _answer(each);
+      // Not a fixed word: Gemma judges it; silence still means no.
+      if (!_answering) return;
+      final group = _asking;
+      judgeBundleAnswer(said).then((judged) {
+        if (mounted && judged != null && _asking == group) _answer(judged);
+      });
       return;
     }
     final said = s.heard;
@@ -404,29 +410,56 @@ class _BriefingScreenState extends State<BriefingScreen>
     _read();
   }
 
-  /// Hands-free reading: on to the next mail, or says it's done.
+  // Not "다 읽었어요": a bundle passed over was marked read, not read.
+  static const _end = '더 읽을 안 읽은 메일이 없어요.';
+
+  /// Hands-free reading: on to the next mail, or the next unread ones.
   void _readNext() {
     if (!mounted) return; // The screen was left while the last mail read.
-    if (_index == _mails.length - 1) {
-      setState(() => _auto = false);
-      _unhear();
-      final onAllRead = widget.onAllRead;
-      if (onAllRead == null) {
-        _reader.speak('안 읽은 메일을 다 읽었어요.');
-        return;
-      }
-      _reader.speak('안 읽은 메일을 다 읽었어요.').then((problem) {
-        // Cut (the user opened a reply meanwhile) or covered: stay put.
-        if (!mounted || problem == Reader.cut) return;
-        if (ModalRoute.of(context)?.isCurrent != true) return;
-        onAllRead();
-        Navigator.of(context).pop();
-      });
+    if (_index < _mails.length - 1) {
+      setState(() => _index++);
+      _markShown();
+      _read(next: true);
       return;
     }
-    setState(() => _index++);
+    if (widget.onMore case final onMore? when _auto) {
+      _readMore(onMore);
+    } else {
+      _stopAtEnd();
+    }
+  }
+
+  /// Fetches the next unread mails and reads on, as if they'd been there.
+  Future<void> _readMore(
+    Future<List<Mail>> Function(List<Mail> done) onMore,
+  ) async {
+    _reader.speak('안 읽은 메일을 더 찾아볼게요.');
+    final more = await onMore(_mails);
+    // Stopped or left meanwhile.
+    if (!mounted || !_auto) return;
+    if (more.isEmpty) return _stopAtEnd(leave: true);
+    final units = bundle(more);
+    setState(() {
+      _mails.addAll([for (final unit in units) ...unit]);
+      for (final unit in units) {
+        if (unit.length > 1) _bundles[unit.first] = unit;
+      }
+      _index++;
+    });
     _markShown();
     _read(next: true);
+  }
+
+  /// Says nothing is left; with [leave], back to the screen that opened
+  /// this one, unless something was opened over it meanwhile.
+  void _stopAtEnd({bool leave = false}) {
+    setState(() => _auto = false);
+    _unhear();
+    _reader.speak(_end).then((problem) {
+      if (!leave || !mounted || problem == Reader.cut) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      Navigator.of(context).pop();
+    });
   }
 
   /// What the running read covers, for the card's "읽는 중" line.

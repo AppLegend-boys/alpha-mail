@@ -73,6 +73,27 @@ final _asked = RegExp(
 final _bare = RegExp(r'^\s*(네|응|예|어|그래|좋아)(요)?\s*[.!?]*\s*$');
 final _no = RegExp(r'^\s*(아니(요|오)?|아뇨|됐어(요)?|괜찮아(요)?|나중에)([\s,.!?]|$)');
 
+/// What Gemma makes of an answer [bundleAnswer] couldn't place ("하나하나
+/// 읽지 마"); null without the model, or when it can't tell either.
+Future<bool?> judgeBundleAnswer(String said) async {
+  try {
+    if (!await Summarizer.instance.installed) return null;
+    final out = await Summarizer.instance.complete(
+      '앱이 "같은 곳에서 온 메일들을 하나하나 요약해 드릴까요?"라고 물었고 사용자가 '
+      '"$said"라고 답했어요. 음성인식이라 글자가 틀릴 수 있어요. 요약해 달라는 뜻이면 '
+      'yes, 하지 말라는 뜻이면 no, 둘 다 아니면 none 한 단어로만 답하세요.',
+    );
+    return switch (out.trim().toLowerCase()) {
+      final a when a.startsWith('yes') => true,
+      final a when a.startsWith('no') && !a.startsWith('none') => false,
+      _ => null,
+    };
+  } catch (e) {
+    debugPrint('Gemma could not judge the bundle answer "$said": $e');
+    return null;
+  }
+}
+
 /// The answer to "하나하나 요약해 드릴까요?"; null if it's neither. Fixed
 /// words, not Gemma: "no" marks mail read, which can't be undone.
 bool? bundleAnswer(String said) => _asked.hasMatch(said) || _bare.hasMatch(said)

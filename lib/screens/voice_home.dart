@@ -88,9 +88,9 @@ class VoiceHome extends StatefulWidget {
   final VoidCallback onOpenMail;
   final VoidCallback onCompose;
 
-  /// Reads [mails] one by one on the mail screen, as touch mode does; true
-  /// once the last one was read through.
-  final Future<bool> Function(List<Mail> mails) onBrief;
+  /// Reads [mails] one by one on the mail screen, as touch mode does, then
+  /// the next unread ones.
+  final Future<void> Function(List<Mail> mails) onBrief;
   final ValueChanged<AppSettings> onSaveSettings;
   final VoidCallback onSettings;
   final VoidCallback onConnect;
@@ -123,14 +123,6 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   /// What a search found, waiting for the answer to "읽어 드릴까요?".
   List<Mail>? _found;
-
-  /// The next unread mails, fetched once the last batch was read and asked
-  /// about ("이어서 읽어드릴까요?"); read by [_startReading].
-  List<Mail>? _followUp;
-
-  /// Every mail this conversation read or offered, so a skipped one (still
-  /// unread on the server) isn't asked about again in a later batch.
-  final _offered = <String>{};
 
   // shortcut: Gemma sees only this many mails, which keeps its wait near a
   // second; raise it if people with full inboxes ask for older ones.
@@ -214,8 +206,6 @@ class _VoiceHomeState extends State<VoiceHome> {
     _talk++;
     _all = const [];
     _found = null;
-    _followUp = null;
-    _offered.clear();
     _reader.stop();
     _stopMic();
     setState(() {
@@ -270,10 +260,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     }
     _gemma = await Summarizer.instance.installed;
     if (!mounted || run != _run) return;
-    final next = _followUp;
-    final question = next != null
-        ? '${widget.inbox.lineFor(next)}. 이어서 읽어드릴까요?'
-        : '${widget.inbox.recentLine}. 읽어드릴까요?';
+    final question = '${widget.inbox.recentLine}. 읽어드릴까요?';
     setState(() {
       _paused = false;
       _step = VoiceStep.asking;
@@ -478,10 +465,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// as touch mode does; back here once it's closed.
   Future<void> _startReading([List<Mail>? picked]) async {
     if (_all.isEmpty) _all = widget.inbox.toRead;
-    final mails = picked ?? _followUp ?? widget.inbox.toRead;
-    _followUp = null;
+    final mails = picked ?? widget.inbox.toRead;
     if (mails.isEmpty) return _nothing();
-    _offered.addAll(mails.map(mailKey));
     final run = ++_run;
     _misses = 0;
     // Not idle while the mail screen covers this one: a new autoAsks would
@@ -490,9 +475,9 @@ class _VoiceHomeState extends State<VoiceHome> {
     _reader.stop();
     await _stopMic();
     if (!mounted || run != _run) return;
-    final allRead = await widget.onBrief(mails);
+    await widget.onBrief(mails);
     if (!mounted || run != _run) return;
-    allRead ? _finish() : _reset();
+    _reset();
   }
 
   /// Nothing matched what was asked: says so and listens again.
@@ -504,35 +489,6 @@ class _VoiceHomeState extends State<VoiceHome> {
     await _reader.speak(text);
     if (!mounted || run != _run) return;
     _listen(run);
-  }
-
-  /// The batch is read (the mail screen said so): fetches the inbox again
-  /// and, if unread mail is left that this conversation hasn't offered,
-  /// asks about it too.
-  Future<void> _finish() async {
-    final run = ++_run;
-    setState(() => _step = VoiceStep.done);
-    final fresh = await _fresh();
-    if (!mounted || run != _run) return;
-    if (fresh.isEmpty) {
-      const end = '더 읽을 새 메일은 없어요.';
-      setState(() => _say(end));
-      await _reader.speak(end);
-      return;
-    }
-    _followUp = fresh;
-    await _ask();
-  }
-
-  /// Unread mail after a refresh, less what this batch already covered (the
-  /// ones skipped stay unread on the server and would come back).
-  Future<List<Mail>> _fresh() async {
-    if (widget.inbox.accounts.isEmpty) return const [];
-    await widget.inbox.refresh();
-    return [
-      for (final m in widget.inbox.toRead)
-        if (!_offered.contains(mailKey(m))) m,
-    ];
   }
 
   void _pause() {

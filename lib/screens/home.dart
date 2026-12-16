@@ -387,7 +387,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final said = '${_speech.heard} ${_speech.partial}';
     if (!_speech.listening || _opening) return;
     if (isLaterCommand(said)) {
-      _followUp = null;
       _opening = true;
       _speech.toggleListening().whenComplete(() {
         _opening = false;
@@ -408,7 +407,6 @@ class _HomeScreenState extends State<HomeScreen> {
         if (a == IntentAction.read) {
           _openBriefing();
         } else if (a == IntentAction.later || a == IntentAction.stop) {
-          _followUp = null;
           _opening = true;
           _speech.toggleListening().whenComplete(() {
             _opening = false;
@@ -424,10 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// The mic: asks aloud whether to read the unread mail, then listens for
   /// the answer. Tapping again stops either step.
-  Future<void> _talk({bool more = false}) async {
-    // The mic tapped fresh asks about the unread mail as it is now, not
-    // about a follow-up that was left unanswered.
-    if (!more) _followUp = null;
+  Future<void> _talk() async {
     final reader = Reader.instance;
     if (_speech.listening) return _speech.toggleListening();
     if (_asking) {
@@ -464,44 +459,25 @@ class _HomeScreenState extends State<HomeScreen> {
     await _speech.toggleListening();
   }
 
-  /// The next unread mails, asked about once the last batch was read.
-  List<Mail>? _followUp;
-
   /// What the mic asks before listening.
-  String get _question => _followUp == null
-      ? '${_inbox.recentLine}. 읽어드릴까요?'
-      : '${_inbox.lineFor(_followUp!)}. 이어서 읽어드릴까요?';
+  String get _question => '${_inbox.recentLine}. 읽어드릴까요?';
 
-  /// Every mail read or offered since the mic last asked fresh, so a skipped
-  /// one (still unread on the server) isn't asked about again.
-  final _offered = <String>{};
-
-  /// Reads [mails] on the mail screen for the voice home; true when the
-  /// last one was read through.
-  Future<bool> _brief(List<Mail> mails) async {
-    var allRead = false;
-    await _push(
-      BriefingScreen(
-        from: [homeLabel],
-        mails: mails,
-        onRead: _inbox.markRead,
-        speech: _speech,
-        settings: _settings,
-        onAllRead: () => allRead = true,
-      ),
-    );
-    return allRead;
-  }
+  /// Reads [mails] on the mail screen, then the next unread ones.
+  Future<void> _brief(List<Mail> mails) => _push(
+    BriefingScreen(
+      from: [homeLabel],
+      mails: mails,
+      onRead: _inbox.markRead,
+      speech: _speech,
+      settings: _settings,
+      onMore: _inbox.accounts.isEmpty ? null : _inbox.more,
+    ),
+  );
 
   Future<void> _openBriefing() async {
     if (_opening) return;
-    final mails = _followUp ?? _inbox.toRead;
-    // A fresh start forgets the earlier batches.
-    if (_followUp == null) _offered.clear();
-    _offered.addAll(mails.map(mailKey));
-    _followUp = null;
+    final mails = _inbox.toRead;
     _opening = true;
-    var allRead = false;
     try {
       if (_speech.listening) await _speech.toggleListening();
       if (!mounted) return;
@@ -509,35 +485,11 @@ class _HomeScreenState extends State<HomeScreen> {
         showProblem(context, _inbox.error ?? '읽을 새 메일이 없어요');
         return;
       }
-      await _push(
-        BriefingScreen(
-          from: [homeLabel],
-          mails: mails,
-          onRead: _inbox.markRead,
-          speech: _speech,
-          settings: _settings,
-          onAllRead: _inbox.accounts.isEmpty ? null : () => allRead = true,
-        ),
-      );
+      await _brief(mails);
     } finally {
       _opening = false;
     }
     if (mounted) _speech.clear();
-    if (allRead && mounted) await _askMore();
-  }
-
-  /// After a batch: fetches the inbox again and, if unread mail is left that
-  /// the batch didn't cover (skipped ones stay unread), asks about it.
-  Future<void> _askMore() async {
-    await _inbox.refresh();
-    if (!mounted) return;
-    final fresh = [
-      for (final m in _inbox.toRead)
-        if (!_offered.contains(mailKey(m))) m,
-    ];
-    if (fresh.isEmpty) return;
-    _followUp = fresh;
-    await _talk(more: true);
   }
 
   /// Unread mail across accounts: the server's count, or the example mails'.
@@ -979,9 +931,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      _followUp == null
-                          ? '${_inbox.recentLine}.\n읽어드릴까요?'
-                          : '${_inbox.lineFor(_followUp!)}.\n이어서 읽어드릴까요?',
+                      '${_inbox.recentLine}.\n읽어드릴까요?',
                       style: const TextStyle(
                         fontSize: 22,
                         height: 1.3,
