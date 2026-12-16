@@ -170,6 +170,10 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// What a search found, waiting for the answer to "읽어 드릴까요?".
   List<Mail>? _found;
 
+  /// The next unread mails, fetched once the last batch was read and asked
+  /// about ("이어서 읽어드릴까요?"); read by [_startReading].
+  List<Mail>? _followUp;
+
   // shortcut: Gemma sees only this many mails, which keeps its wait near a
   // second; raise it if people with full inboxes ask for older ones.
   static const _listMax = 30;
@@ -266,6 +270,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _talk++;
     _all = const [];
     _found = null;
+    _followUp = null;
     _reader.stop();
     _stopMic();
     setState(() {
@@ -320,7 +325,10 @@ class _VoiceHomeState extends State<VoiceHome> {
     }
     _gemma = await Summarizer.instance.installed;
     if (!mounted || run != _run) return;
-    final question = '${widget.inbox.recentLine}. 읽어드릴까요?';
+    final next = _followUp;
+    final question = next != null
+        ? '${widget.inbox.lineFor(next)}. 이어서 읽어드릴까요?'
+        : '${widget.inbox.recentLine}. 읽어드릴까요?';
     setState(() {
       _paused = false;
       _step = VoiceStep.asking;
@@ -455,8 +463,13 @@ class _VoiceHomeState extends State<VoiceHome> {
           _reader.stop();
           _previous();
         case _:
-          // Talking over the mail without the model: nothing to judge it.
-          if (_gemma) _think(said, reading: true);
+          if (isReplyCommand(said)) {
+            // Gemma writes the draft; without it the reply screen opens.
+            _gemma ? _startReply() : _reply();
+          } else if (_gemma) {
+            // Talking over the mail without the model: nothing to judge it.
+            _think(said, reading: true);
+          }
       }
       return;
     }
@@ -592,7 +605,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     final reply = !again
         ? '아래 버튼으로 골라 주세요.'
         : _gemma
-        ? '“메일 읽어 줘”, “네이버만”처럼 말씀해 주세요.'
+        ? '“중요한 메일만 읽어 줘”, “지난달 김민지 메일 찾아 줘”처럼 말씀해 주세요.'
         : '“어, 해줘” 또는 “나중에”라고 말씀해 주세요.';
     setState(() {
       _step = again ? VoiceStep.asking : VoiceStep.waiting;
@@ -614,7 +627,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// Reads the unread mail, or the ones Gemma [picked].
   void _startReading([List<Mail>? picked]) {
     if (_all.isEmpty) _all = widget.inbox.toRead;
-    final mails = picked ?? widget.inbox.toRead;
+    final mails = picked ?? _followUp ?? widget.inbox.toRead;
+    _followUp = null;
     if (mails.isEmpty) {
       _nothing(reading: _step == VoiceStep.reading);
       return;
@@ -807,15 +821,40 @@ class _VoiceHomeState extends State<VoiceHome> {
     _readMail();
   }
 
+  /// The batch is read: fetches the inbox again and, if unread mail is left
+  /// that this conversation hasn't offered, asks about it too.
   Future<void> _finish() async {
-    _run++;
-    final text = '${_mails.length}건을 모두 읽었어요. 다시 들으려면 아래 알약을 눌러 주세요.';
+    final run = ++_run;
+    final text = '${_mails.length}건을 모두 읽었어요.';
     setState(() {
       _step = VoiceStep.done;
       _say(text);
     });
     await _stopMic();
-    _reader.speak(text);
+    final fetching = _fresh();
+    await _reader.speak(text);
+    final fresh = await fetching;
+    if (!mounted || run != _run) return;
+    if (fresh.isEmpty) {
+      const end = '더 읽을 새 메일은 없어요.';
+      setState(() => _say(end));
+      await _reader.speak(end);
+      return;
+    }
+    _followUp = fresh;
+    await _ask();
+  }
+
+  /// Unread mail after a refresh, less what this batch already covered (the
+  /// ones skipped stay unread on the server and would come back).
+  Future<List<Mail>> _fresh() async {
+    if (widget.inbox.accounts.isEmpty) return const [];
+    await widget.inbox.refresh();
+    final done = {for (final m in _mails) mailKey(m)};
+    return [
+      for (final m in widget.inbox.toRead)
+        if (!done.contains(mailKey(m))) m,
+    ];
   }
 
   void _pause() {
@@ -1211,7 +1250,7 @@ class _VoiceHomeState extends State<VoiceHome> {
         ? (_s.status, '다시 눌러 주세요')
         : widget.unread == 0
         ? ('눌러서 말하기', '새 메일이 오면 눌러서 들어 보세요')
-        : ('눌러서 말하기', '“메일 읽어 줘”처럼\n편하게 말씀하세요');
+        : ('눌러서 말하기', '“중요한 메일만 읽어 줘”처럼\n편하게 말씀하세요');
     final (title, sub) = noAccounts
         ? ('메일을 먼저\n연결해 주세요', '연결하면 안 읽은 메일을 말로 알려 드려요')
         : inbox.mails.isEmpty && inbox.loading

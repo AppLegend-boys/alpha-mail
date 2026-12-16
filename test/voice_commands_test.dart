@@ -5,6 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    '"답장" is a reply command only said alone, not inside the mail read aloud',
+    () {
+      for (final yes in ['답장', '답장해', '답장 해 줘', '답장해줘요', '답장할게', '답장하자.']) {
+        expect(isReplyCommand(yes), isTrue, reason: yes);
+      }
+      for (final no in [
+        '',
+        '답장 주세요',
+        '내일까지 답장 부탁드립니다',
+        '답장을 기다리겠습니다',
+        '보내주신 답장 잘 받았습니다',
+      ]) {
+        expect(isReplyCommand(no), isFalse, reason: no);
+      }
+    },
+  );
+
+  test(
     'quick rules: stop always, send only bare and only while confirming',
     () {
       expect(quickCommand('그만'), Quick.stop);

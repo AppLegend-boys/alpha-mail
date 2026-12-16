@@ -52,6 +52,7 @@ class BriefingScreen extends StatefulWidget {
     this.onRead,
     this.autoRead = true,
     this.speech,
+    this.onAllRead,
   });
 
   /// The recogniser, for replying by voice; null hides the mic.
@@ -68,6 +69,10 @@ class BriefingScreen extends StatefulWidget {
   /// Starts reading as soon as a mail shows; off when opened from a list,
   /// where the user may just be looking.
   final bool autoRead;
+
+  /// Called after the last mail was read aloud, as the screen closes, so
+  /// whoever opened it can offer the next unread ones.
+  final VoidCallback? onAllRead;
 
   @override
   State<BriefingScreen> createState() => _BriefingScreenState();
@@ -347,6 +352,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (!_auto) return;
     final quick = quickCommand(said);
     if (quick != null) return _obey(quick);
+    if (isReplyCommand(said)) return _voiceReply();
     // Not a plain command: Gemma guesses what a mis-heard sentence meant.
     if (_judging) return;
     _judging = true;
@@ -360,6 +366,8 @@ class _BriefingScreenState extends State<BriefingScreen>
           _obey(Quick.next);
         case IntentAction.previous:
           _obey(Quick.previous);
+        case IntentAction.reply:
+          _voiceReply();
         case _:
       }
     });
@@ -396,7 +404,16 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (_index == _mails.length - 1) {
       setState(() => _auto = false);
       _unhear();
-      _reader.speak('안 읽은 메일을 다 읽었어요.');
+      final onAllRead = widget.onAllRead;
+      if (onAllRead == null) {
+        _reader.speak('안 읽은 메일을 다 읽었어요.');
+        return;
+      }
+      _reader.speak('안 읽은 메일을 다 읽었어요.').whenComplete(() {
+        if (!mounted) return;
+        onAllRead();
+        Navigator.of(context).pop();
+      });
       return;
     }
     setState(() => _index++);
@@ -424,8 +441,22 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// A screen is open on top, so the mail's WebView is put away.
   bool _covered = false;
 
-  /// Opens the reply to [mail] over this screen.
-  Future<void> _reply(Mail mail) async {
+  /// Not for the example mails, nor for what the user sent.
+  static bool _canReply(Mail mail) =>
+      mail.account != null &&
+      mail.address.isNotEmpty &&
+      mail.folder != MailFolder.sent;
+
+  /// "답장해 줘" while reading: the reply opens at the mail being read, and
+  /// starts by taking what to say.
+  void _voiceReply() {
+    final mail = _loaded[_index] ?? _mails[_index];
+    if (_canReply(mail)) _reply(mail, byVoice: true);
+  }
+
+  /// Opens the reply to [mail] over this screen; [byVoice] starts with
+  /// dictating it.
+  Future<void> _reply(Mail mail, {bool byVoice = false}) async {
     _stopReading();
     setState(() => _covered = true);
     await Navigator.push(
@@ -435,6 +466,7 @@ class _BriefingScreenState extends State<BriefingScreen>
           mail: mail,
           from: [...widget.from, '메일 내용'],
           speech: widget.speech,
+          byVoice: byVoice,
         ),
       ),
     );
@@ -447,11 +479,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     final mail = _loaded[_index] ?? _mails[_index];
     // No voice to read with until it lands.
     final installing = ModelDownloads.current?.readInstalling;
-    // Not for the example mails, nor for what the user sent.
-    final canReply =
-        mail.account != null &&
-        mail.address.isNotEmpty &&
-        mail.folder != MailFolder.sent;
+    final canReply = _canReply(mail);
     return AppPage(
       trail: [...widget.from, '메일 내용'],
       floating: canReply

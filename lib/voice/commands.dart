@@ -29,6 +29,11 @@ Quick? quickCommand(String said, {bool confirming = false}) {
   return null;
 }
 
+/// "답장", "답장해 줘", "답장할게" said alone, while a mail is read: the mic
+/// hears the mail itself, whose text often has "답장" in it.
+bool isReplyCommand(String said) =>
+    RegExp(r'^답장(해|해요|해줘|해줘요|할게|할게요|할래|할래요|하자)?[.!?]?$').hasMatch(tight(said));
+
 // Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
 // or "그만두기로" in it must not stop the reading.
 final _stop = RegExp(r'^(그만|멈춰)(해|해요|해줘|요|줘|읽어|읽어줘|읽어요)?[.!?]?$');

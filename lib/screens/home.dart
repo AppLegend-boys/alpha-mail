@@ -386,6 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final said = '${_speech.heard} ${_speech.partial}';
     if (!_speech.listening || _opening) return;
     if (isLaterCommand(said)) {
+      _followUp = null;
       _opening = true;
       _speech.toggleListening().whenComplete(() {
         _opening = false;
@@ -406,6 +407,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (a == IntentAction.read) {
           _openBriefing();
         } else if (a == IntentAction.later || a == IntentAction.stop) {
+          _followUp = null;
           _opening = true;
           _speech.toggleListening().whenComplete(() {
             _opening = false;
@@ -441,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _asking = true);
     // Listening only starts once the question ends, so the mic doesn't
     // hear the app's own voice.
-    final problem = await reader.speak('${_inbox.recentLine}. 읽어드릴까요?');
+    final problem = await reader.speak(_question);
     if (!mounted || !_asking) return;
     setState(() => _asking = false);
     // Cut off (a mail opened, or the mic tapped) or covered by another
@@ -458,10 +460,20 @@ class _HomeScreenState extends State<HomeScreen> {
     await _speech.toggleListening();
   }
 
+  /// The next unread mails, asked about once the last batch was read.
+  List<Mail>? _followUp;
+
+  /// What the mic asks before listening.
+  String get _question => _followUp == null
+      ? '${_inbox.recentLine}. 읽어드릴까요?'
+      : '${_inbox.lineFor(_followUp!)}. 이어서 읽어드릴까요?';
+
   Future<void> _openBriefing() async {
-    final mails = _inbox.toRead;
+    final mails = _followUp ?? _inbox.toRead;
+    _followUp = null;
     if (_opening) return;
     _opening = true;
+    var allRead = false;
     try {
       if (_speech.listening) await _speech.toggleListening();
       if (!mounted) return;
@@ -475,12 +487,29 @@ class _HomeScreenState extends State<HomeScreen> {
           mails: mails,
           onRead: _inbox.markRead,
           speech: _speech,
+          onAllRead: _inbox.accounts.isEmpty ? null : () => allRead = true,
         ),
       );
     } finally {
       _opening = false;
     }
     if (mounted) _speech.clear();
+    if (allRead && mounted) await _askMore(mails);
+  }
+
+  /// After a batch: fetches the inbox again and, if unread mail is left that
+  /// the batch didn't cover (skipped ones stay unread), asks about it.
+  Future<void> _askMore(List<Mail> read) async {
+    await _inbox.refresh();
+    if (!mounted) return;
+    final done = {for (final m in read) mailKey(m)};
+    final fresh = [
+      for (final m in _inbox.toRead)
+        if (!done.contains(mailKey(m))) m,
+    ];
+    if (fresh.isEmpty) return;
+    _followUp = fresh;
+    await _talk();
   }
 
   /// Unread mail across accounts: the server's count, or the example mails'.
@@ -867,7 +896,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
           // 01 voice home ⇄ 02 listening share this screen.
           if (_speech.listening || _asking) ...[
-            _Bubble('${_inbox.recentLine}. 읽어드릴까요?', hint: '"어, 해줘" 또는 "나중에"'),
+            _Bubble(_question, hint: '"어, 해줘" 또는 "나중에"'),
           ] else ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -922,7 +951,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${_inbox.recentLine}.\n읽어드릴까요?',
+                      _followUp == null
+                          ? '${_inbox.recentLine}.\n읽어드릴까요?'
+                          : '${_inbox.lineFor(_followUp!)}.\n이어서 읽어드릴까요?',
                       style: const TextStyle(
                         fontSize: 22,
                         height: 1.3,

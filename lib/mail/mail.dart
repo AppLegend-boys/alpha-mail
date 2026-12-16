@@ -107,6 +107,9 @@ class Mail {
 /// mark and is never read.
 enum MailKind { important, normal, bulk, promo, ad }
 
+/// Tells the same mail apart after a refresh: account and inbox UID.
+String mailKey(Mail mail) => '${mail.account?.address}/${mail.uid}';
+
 /// Important wins, so an ad mark never hides mail from someone the user
 /// writes to.
 MailKind mailKind(Mail mail) {
