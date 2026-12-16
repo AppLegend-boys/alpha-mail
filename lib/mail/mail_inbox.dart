@@ -100,6 +100,19 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       ? toRead.length
       : accounts.fold(0, (n, a) => n + toReadIn(a));
 
+  /// The recent unread mails a reading covers (ads left out), not the
+  /// server's count of every unread mail, which can be hundreds.
+  int get recentCount => toRead.length;
+
+  int get recentImportant =>
+      toRead.where((m) => mailKind(m) == MailKind.important).length;
+
+  /// "최근 안 읽은 메일 20건 중 중요한 메일 3건이 있어요", or without the
+  /// important part when there is none.
+  String get recentLine => recentImportant > 0
+      ? '최근 안 읽은 메일 $recentCount건 중 중요한 메일 $recentImportant건이 있어요'
+      : '최근 안 읽은 메일 $recentCount건이 있어요';
+
   /// Home's line about the mails fetched (each account's newest unread, not
   /// all of them); null when none is important or advertising.
   String? get highlights {

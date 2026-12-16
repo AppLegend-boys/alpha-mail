@@ -61,4 +61,43 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(speech.listening, isFalse);
   });
+
+  group('메일 내용의 답장하기', () {
+    Future<void> show(WidgetTester tester, Mail mail) => tester.pumpWidget(
+      MaterialApp(
+        home: BriefingScreen(from: const [], mails: [mail], autoRead: false),
+      ),
+    );
+
+    Mail from(MailFolder folder, {String address = 'a@b.com'}) => Mail(
+      '보낸이',
+      '제목',
+      '본문',
+      '',
+      '',
+      account: MailAccount('me', 'pw'),
+      uid: 1,
+      seen: true,
+      address: address,
+      folder: folder,
+    );
+
+    testWidgets('받은 메일에는 답장하기가 있음', (tester) async {
+      await show(tester, from(MailFolder.all));
+      await tester.pump();
+      expect(find.text('답장하기'), findsOneWidget);
+    });
+
+    testWidgets('예시 메일·보낸 메일·주소 없는 메일에는 없음', (tester) async {
+      await show(tester, mockMails.first);
+      await tester.pump();
+      expect(find.text('답장하기'), findsNothing);
+      await show(tester, from(MailFolder.sent));
+      await tester.pump();
+      expect(find.text('답장하기'), findsNothing);
+      await show(tester, from(MailFolder.all, address: ''));
+      await tester.pump();
+      expect(find.text('답장하기'), findsNothing);
+    });
+  });
 }

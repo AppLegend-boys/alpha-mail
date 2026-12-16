@@ -14,6 +14,7 @@ import '../voice/speech.dart';
 import '../mail/summary.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
+import 'compose.dart';
 import 'help.dart';
 
 /// 03 — reads one unread mail aloud, with a waveform while it plays.
@@ -420,14 +421,46 @@ class _BriefingScreenState extends State<BriefingScreen>
     _reader.stop();
   }
 
+  /// A screen is open on top, so the mail's WebView is put away.
+  bool _covered = false;
+
+  /// Opens the reply to [mail] over this screen.
+  Future<void> _reply(Mail mail) async {
+    _stopReading();
+    setState(() => _covered = true);
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ComposeScreen(
+          mail: mail,
+          from: [...widget.from, '메일 내용'],
+          speech: widget.speech,
+        ),
+      ),
+    );
+    if (mounted) setState(() => _covered = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final mail = _loaded[_index] ?? _mails[_index];
     // No voice to read with until it lands.
     final installing = ModelDownloads.current?.readInstalling;
+    // Not for the example mails, nor for what the user sent.
+    final canReply =
+        mail.account != null &&
+        mail.address.isNotEmpty &&
+        mail.folder != MailFolder.sent;
     return AppPage(
       trail: [...widget.from, '메일 내용'],
+      floating: canReply
+          ? WritePill(
+              '답장하기',
+              icon: Icons.reply_rounded,
+              onWrite: () => _reply(mail),
+            )
+          : null,
       children: [
         if (_asking case final group?) ...[
           VoiceCard(
@@ -578,7 +611,7 @@ class _BriefingScreenState extends State<BriefingScreen>
                   ),
           ),
           const SizedBox(height: 16),
-          if (mail.html case final html?)
+          if (mail.html case final html? when !_covered)
             _MailHtml(html)
           else
             Text(mail.body, style: const TextStyle(fontSize: 18, height: 1.7)),

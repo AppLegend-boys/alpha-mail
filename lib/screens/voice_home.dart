@@ -32,9 +32,8 @@ enum VoiceStep {
   waiting,
   done,
   failed,
-  // A spoken reply: the tone the first time, what to say, Gemma writing
-  // it, each blank asked, "보낼까요?", sending.
-  toning,
+  // A spoken reply: what to say, Gemma writing it, each blank asked,
+  // "보낼까요?", sending.
   dictating,
   drafting,
   filling,
@@ -64,7 +63,6 @@ enum VoiceStep {
         ),
         VoiceStep.bundle => ('하나씩 들을까요?', '“네” 또는 “아니요”'),
         VoiceStep.dictating => ('듣고 있어요', '말을 마치면 잠깐 기다려 주세요'),
-        VoiceStep.toning => ('말투를 골라 주세요', '“단정” 또는 “전에”'),
         VoiceStep.drafting => ('답장 쓰는 중', '잠시만요'),
         VoiceStep.filling => ('빈칸 채우는 중', '“몰라” 하면 작성 화면으로'),
         VoiceStep.confirming => ('보낼까요?', '“보내”, “다시”, “취소”'),
@@ -191,11 +189,8 @@ class _VoiceHomeState extends State<VoiceHome> {
   Mail? _replyTo;
   String _draftText = '';
 
-  /// What came along with "답장해 줘", kept while the tone is asked.
+  /// What came along with "답장해 줘".
   String? _content;
-
-  /// The tone just picked, until [VoiceHome.settings] comes back with it.
-  String? _tone;
 
   /// Blanks of the draft still to ask, in order, and how many answers to
   /// the one asked now made no sense.
@@ -231,7 +226,6 @@ class _VoiceHomeState extends State<VoiceHome> {
   void didUpdateWidget(VoiceHome old) {
     super.didUpdateWidget(old);
     if (widget.autoAsks != old.autoAsks && _step == VoiceStep.idle) _ask();
-    if (widget.settings != old.settings) _tone = null;
   }
 
   @override
@@ -326,7 +320,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     }
     _gemma = await Summarizer.instance.installed;
     if (!mounted || run != _run) return;
-    final question = '안 읽은 메일이 ${widget.unread}건 있어요. 읽어드릴까요?';
+    final question = '${widget.inbox.recentLine}. 읽어드릴까요?';
     setState(() {
       _paused = false;
       _step = VoiceStep.asking;
@@ -405,19 +399,6 @@ class _VoiceHomeState extends State<VoiceHome> {
         Quick.cancel => _cancelReply(),
         Quick.send || Quick.again => _s.clear(),
         _ => _waitForAnswer(_replyPause),
-      };
-    }
-    if (_step == VoiceStep.toning) {
-      if (!_s.listening || _paused || !_answering) return;
-      _s.clear();
-      final quick = quickCommand(said, confirming: true);
-      // "보내"/"다시" are no tone answer: dropped, the question still waits.
-      if (quick == Quick.send || quick == Quick.again) return;
-      setState(() => _say(said, mine: true));
-      return switch (quick) {
-        Quick.stop => _quit(),
-        Quick.cancel => _cancelReply(),
-        _ => _toneAnswer(said),
       };
     }
     if (_step == VoiceStep.confirming) {
@@ -847,7 +828,6 @@ class _VoiceHomeState extends State<VoiceHome> {
   void _resume() => switch (_step) {
     VoiceStep.reading || VoiceStep.bundle => _readMail(),
     VoiceStep.dictating => _startReply(),
-    VoiceStep.toning => _askTone(),
     VoiceStep.filling => _askBlank(),
     VoiceStep.confirming => _readDraft(),
     _ => _ask(),
@@ -910,121 +890,15 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (mail.account == null || mail.address.isEmpty) {
       return _sayThenNext('예시 메일에는 답장할 수 없어요.', run);
     }
-    if (!mail.repliesToSender) {
-      return _sayThenNext('받는 사람이 달라서 말로는 못 보내요. 메일 화면에서 답장해 주세요.', run);
-    }
     _replyTo = mail;
     _misses = 0;
     _content = content;
-    if (_tone == null && widget.settings.replyTone == 'ask') {
-      return _chooseTone(run);
-    }
     await _goOnReply(run);
   }
 
   Future<void> _goOnReply(int run) async {
     if (_content case final content?) return _draft(content);
     await _askReply(run, '뭐라고 보낼까요?');
-  }
-
-  /// The first reply: with no sent mail to take a tone from, 단정한 말투
-  /// without asking; otherwise asks which.
-  Future<void> _chooseTone(int run) async {
-    bool? sent;
-    try {
-      final mails = await _replyTo!.account!
-          .fetchRecent(limit: 1, folder: MailFolder.sent)
-          .timeout(const Duration(seconds: 8));
-      sent = mails.isNotEmpty;
-    } catch (e) {
-      debugPrint('Could not look at sent mail: $e');
-    }
-    if (!mounted || run != _run) return;
-    _unclear = 0;
-    switch (sent) {
-      case true:
-        _askTone();
-      case false:
-        _setTone('neat');
-      case null:
-        // Couldn't look: 단정한 말투 for this reply only, asked again next time.
-        _tone = neatTone;
-        await _goOnReply(run);
-    }
-  }
-
-  Future<void> _askTone({bool again = false}) async {
-    final run = ++_run;
-    _answering = false;
-    final text = again
-        ? '“단정” 또는 “전에”라고 말씀해 주세요.'
-        : '단정한 말투로 할까요, 전에 보낸 메일 말투로 할까요?';
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.toning;
-      _say(text);
-    });
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    final problem = await _reader.speak(text);
-    if (!mounted || run != _run) return;
-    if (problem != null && problem != Reader.cut) showProblem(context, problem);
-    await _s.toggleListening();
-    if (!mounted || run != _run || !_s.listening) return;
-    _answering = true;
-    _onQuiet(
-      const Duration(seconds: 8),
-      VoiceStep.toning,
-      () => _toneAnswer(''),
-    );
-  }
-
-  /// Twice unclear, or unanswered, is 단정한 말투.
-  void _toneAnswer(String said) {
-    _answering = false;
-    _silence?.cancel();
-    final tone = parseToneChoice(said);
-    if (tone != null) {
-      _setTone(tone);
-    } else {
-      ++_unclear > 1 ? _setTone('neat') : _askTone(again: true);
-    }
-  }
-
-  /// Saves [tone]; for 'past' first makes its note from the replied mail's
-  /// account, or falls back to 단정한 말투.
-  Future<void> _setTone(String tone) async {
-    final run = ++_run;
-    // The answer came with the mic on; what follows speaks, then toggles it.
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    String? note;
-    if (tone == 'past') {
-      const wait = '말투를 확인하고 있어요.';
-      setState(() {
-        _step = VoiceStep.drafting;
-        _say(wait);
-      });
-      final making = makeToneNote(_replyTo!.account!);
-      await _reader.speak(wait);
-      note = await making;
-    }
-    final failed = tone == 'past' && note == null;
-    if (failed) tone = 'neat';
-    // Saved even if the talk moved on meanwhile: the pick was made.
-    widget.onSaveSettings(
-      widget.settings.copyWith(replyTone: tone, replyToneNote: note),
-    );
-    _tone = note ?? neatTone;
-    if (!mounted || run != _run) return;
-    setState(() => _step = VoiceStep.asking);
-    if (failed) {
-      const notice = '보낸 메일에서 말투를 만들지 못해 단정한 말투로 할게요.';
-      setState(() => _say(notice));
-      await _reader.speak(notice);
-      if (!mounted || run != _run) return;
-    }
-    await _goOnReply(run);
   }
 
   Future<void> _askReply(int run, String question) async {
@@ -1067,9 +941,8 @@ class _VoiceHomeState extends State<VoiceHome> {
           replyPrompt(
             _replyTo!,
             said,
-            tone: _tone ?? toneFor(widget.settings),
+            tone: toneFor(widget.settings),
             closing: closingPhrase(widget.settings.closing),
-            purpose: purposeNote(widget.settings.purpose),
             previous: previous == null
                 ? null
                 : ReplyDraft(text: previous, blanks: const []),
@@ -1208,9 +1081,14 @@ class _VoiceHomeState extends State<VoiceHome> {
     });
     await _stopMic();
     final signed = outgoingReply(_draftText, widget.settings) != _draftText;
+    // A Reply-To differs from the sender: the address is read out, since
+    // nothing else shows the user where this goes.
+    final to = _replyTo!;
     final problem = await _reader.speak(
       '이렇게 보낼게요.\n$_draftText\n'
-      '${signed ? '서명은 자동으로 붙어요.\n' : ''}보낼까요?',
+      '${signed ? '서명은 자동으로 붙어요.\n' : ''}'
+      '${to.repliesToSender ? '' : '답장 주소가 보낸 사람과 달라요. ${recipientForSpeech(to.address, answering: to)}로 보내요.\n'}'
+      '보낼까요?',
     );
     if (!mounted || run != _run) return;
     if (problem != null && problem != Reader.cut) showProblem(context, problem);
@@ -1341,13 +1219,10 @@ class _VoiceHomeState extends State<VoiceHome> {
         : widget.unread == 0
         ? ('새 메일이\n없어요', '읽을 메일을 모두 확인했어요')
         : (
-            '안 읽은 메일\n${widget.unread}건이 있어요',
-            [
-                  for (final a in inbox.accounts)
-                    if (inbox.toReadIn(a) > 0)
-                      '${a.service.label} ${inbox.toReadIn(a)}건',
-                ].join(', ') +
-                (inbox.highlights == null ? '' : '\n${inbox.highlights}'),
+            inbox.recentImportant > 0
+                ? '최근 안 읽은 메일 ${inbox.recentCount}건 중\n중요한 메일 ${inbox.recentImportant}건이 있어요'
+                : '최근 안 읽은 메일\n${inbox.recentCount}건이 있어요',
+            inbox.highlights ?? '',
           );
 
     final (pillTitle, pillHint) = pillText(
@@ -1708,7 +1583,7 @@ class _VoiceHomeState extends State<VoiceHome> {
                             Text(
                               _step == VoiceStep.failed
                                   ? '안 읽은 메일 확인 못 함'
-                                  : '안 읽은 메일 ${widget.unread}건',
+                                  : '최근 안 읽은 메일 ${widget.inbox.recentCount}건',
                               style: TextStyle(
                                 fontSize: 14,
                                 color: colors.onSurfaceVariant,

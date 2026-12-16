@@ -152,16 +152,12 @@ void main() {
     expect(isSkipCommand('다음 메일입니다'), isFalse);
   });
 
-
   test('speakable puts what the voice would spell out into words', () {
     expect(
       speakable('회의는 2026.11.11 14:30, 문의 010-1234-5678'),
       '회의는 2026년 11월 11일 14시 30분, 문의 공일공, 일이삼사, 오육칠팔',
     );
-    expect(
-      speakable('hong@naver.com 으로 회신 😀👍🏻'),
-      '이메일 주소 으로 회신 ',
-    );
+    expect(speakable('hong@naver.com 으로 회신 😀👍🏻'), '이메일 주소 으로 회신 ');
     expect(
       speakable('₩10,000 / \$5 / 3~5일 ㅋㅋㅋ!!!'),
       '10,000원 / 5달러 / 3에서 5일 !',
@@ -302,7 +298,6 @@ void main() {
   test('voice pill follows the spoken reply', () {
     expect(pillText(VoiceStep.dictating).$1, '듣고 있어요');
     expect(pillText(VoiceStep.drafting).$1, '답장 쓰는 중');
-    expect(pillText(VoiceStep.toning).$1, '말투를 골라 주세요');
     expect(pillText(VoiceStep.filling).$1, '빈칸 채우는 중');
     expect(pillText(VoiceStep.confirming), ('보낼까요?', '“보내”, “다시”, “취소”'));
     expect(pillText(VoiceStep.sending).$1, '보내는 중');
@@ -347,29 +342,35 @@ void main() {
     expect(intent?.content, '내일 보내겠다');
   });
 
-  test('speakable reads the user\'s own address as their name or "내 메일 주소"', () {
-    const own = {'gunwoo405@naver.com', 'me@gmail.com'};
-    expect(
-      speakable('gunwoo405@naver.com 님에게 발송된 메일입니다.', own: own, name: '건우'),
-      '건우님에게 발송된 메일입니다.',
-    );
-    expect(speakable('GunWoo405@Naver.com 님께', own: own, name: '건우'), '건우님께');
-    // The name only replaces an address that has a 님 after it.
-    expect(speakable('me@gmail.com으로 보냈어요', own: own, name: '건우'), '내 메일 주소로 보냈어요');
-    // No name: "내 메일 주소", even with 님.
-    expect(speakable('gunwoo405@naver.com 님에게', own: own), '내 메일 주소에게');
-    expect(speakable('me@gmail.com으로 보냈어요', own: own), '내 메일 주소로 보냈어요');
-    expect(speakable('me@gmail.com은 맞아요', own: own), '내 메일 주소는 맞아요');
-    expect(speakable('me@gmail.com을 확인', own: own), '내 메일 주소를 확인');
-    // Space before another word stays, so the words don't run together.
-    expect(speakable('me@gmail.com 보냈어요', own: own), '내 메일 주소 보냈어요');
-    expect(speakable('me@gmail.com\n보냈어요', own: own), '내 메일 주소\n보냈어요');
-    expect(speakable('me@gmail.com 으로 회신', own: own), '내 메일 주소로 회신');
-    expect(speakable('me@gmail.com으로부터', own: own), '내 메일 주소로부터');
-    // Anyone else's address, with or without the angle brackets of a header.
-    expect(speakable('문의: help@shop.com 로 연락', own: own), '문의: 이메일 주소 로 연락');
-    expect(speakable('박지훈 <jihoon@example.com>', own: own), '박지훈');
-    // Without known accounts nothing is treated as the user's own.
-    expect(speakable('gunwoo405@naver.com 님에게'), '이메일 주소 님에게');
-  });
+  test(
+    'speakable reads the user\'s own address as their name or "내 메일 주소"',
+    () {
+      const own = {'gunwoo405@naver.com', 'me@gmail.com'};
+      expect(
+        speakable('gunwoo405@naver.com 님에게 발송된 메일입니다.', own: own, name: '건우'),
+        '건우님에게 발송된 메일입니다.',
+      );
+      expect(speakable('GunWoo405@Naver.com 님께', own: own, name: '건우'), '건우님께');
+      // The name only replaces an address that has a 님 after it.
+      expect(
+        speakable('me@gmail.com으로 보냈어요', own: own, name: '건우'),
+        '내 메일 주소로 보냈어요',
+      );
+      // No name: "내 메일 주소", even with 님.
+      expect(speakable('gunwoo405@naver.com 님에게', own: own), '내 메일 주소에게');
+      expect(speakable('me@gmail.com으로 보냈어요', own: own), '내 메일 주소로 보냈어요');
+      expect(speakable('me@gmail.com은 맞아요', own: own), '내 메일 주소는 맞아요');
+      expect(speakable('me@gmail.com을 확인', own: own), '내 메일 주소를 확인');
+      // Space before another word stays, so the words don't run together.
+      expect(speakable('me@gmail.com 보냈어요', own: own), '내 메일 주소 보냈어요');
+      expect(speakable('me@gmail.com\n보냈어요', own: own), '내 메일 주소\n보냈어요');
+      expect(speakable('me@gmail.com 으로 회신', own: own), '내 메일 주소로 회신');
+      expect(speakable('me@gmail.com으로부터', own: own), '내 메일 주소로부터');
+      // Anyone else's address, with or without the angle brackets of a header.
+      expect(speakable('문의: help@shop.com 로 연락', own: own), '문의: 이메일 주소 로 연락');
+      expect(speakable('박지훈 <jihoon@example.com>', own: own), '박지훈');
+      // Without known accounts nothing is treated as the user's own.
+      expect(speakable('gunwoo405@naver.com 님에게'), '이메일 주소 님에게');
+    },
+  );
 }

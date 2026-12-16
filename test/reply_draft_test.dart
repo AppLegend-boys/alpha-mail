@@ -72,6 +72,7 @@ void main() {
         'hong@naver.com으로 써요',
         'https://x.com 말투',
         '3시에 쓰는 말투',
+        '３시에 쓰는 말투',
       ]) {
         expect(toneNoteProblem(bad), isNotNull, reason: bad);
       }
@@ -79,20 +80,25 @@ void main() {
     },
   );
 
-  test('the tone is the saved note only when "past" has one', () {
-    expect(toneFor(const AppSettings()), neatTone);
+  test('the tone is given for 단정한 말투 and a kept note only', () {
+    expect(toneFor(const AppSettings()), isNull);
+    expect(toneFor(const AppSettings(replyTone: 'neat')), neatTone);
     expect(
       toneFor(const AppSettings(replyTone: 'past', replyToneNote: '짧고 단정함')),
       '짧고 단정함',
     );
-    expect(toneFor(const AppSettings(replyTone: 'past')), neatTone);
+    expect(toneFor(const AppSettings(replyTone: 'past')), isNull);
     expect(
-      toneFor(const AppSettings(replyTone: 'neat', replyToneNote: 'x')),
-      neatTone,
+      replyPrompt(Mail('a', 's', 'b', '짧음', ''), '좋아요'),
+      isNot(contains('말투:')),
+    );
+    expect(
+      replyPrompt(Mail('a', 's', 'b', '짧음', ''), '좋아요', tone: 't'),
+      contains('말투: t.'),
     );
   });
 
-  test('the tone settings round-trip and old files read as ask/null', () {
+  test('the tone settings round-trip; old and unknown values read as none', () {
     final s = AppSettings.fromJson(
       jsonDecode(
             jsonEncode(
@@ -106,9 +112,11 @@ void main() {
     );
     expect(s.replyTone, 'past');
     expect(s.replyToneNote, '단정함');
-    final old = AppSettings.fromJson({'listSize': 10});
-    expect(old.replyTone, 'ask');
-    expect(old.replyToneNote, isNull);
+    expect(AppSettings.fromJson({'listSize': 10}).replyTone, 'none');
+    for (final old in ['foo', 3, null, 'ask']) {
+      expect(AppSettings.fromJson({'replyTone': old}).replyTone, 'none');
+    }
+    expect(AppSettings.fromJson({'replyTone': 'neat'}).replyTone, 'neat');
   });
 
   test('the tone note prompt shows at most 3 mails of 300 characters', () {
@@ -118,18 +126,6 @@ void main() {
     expect(p, isNot(contains('가' * 301)));
     expect(p, isNot(contains('꽃')));
     expect(p, contains("말투를 알 수 없으면 '정중한 존댓말'이라고만 답하세요."));
-  });
-
-  test('a tone note with full-width digits is rejected', () {
-    expect(toneNoteProblem('３시에 쓰는 말투'), isNotNull);
-  });
-
-  test('an unknown saved tone falls back to ask', () {
-    for (final bad in ['foo', 3, null, 'ask']) {
-      expect(AppSettings.fromJson({'replyTone': bad}).replyTone, 'ask');
-    }
-    expect(AppSettings.fromJson({'replyTone': 'neat'}).replyTone, 'neat');
-    expect(AppSettings.fromJson({'replyTone': 'past'}).replyTone, 'past');
   });
 
   test('openBlank holds only the listed blanks that are still there', () {
@@ -157,27 +153,6 @@ void main() {
       [d.from, d.subject, d.body, d.address, d.uid, d.messageId],
       ['보낸이', '제목', '본문', 'a@b.c', 3, '<x>'],
     );
-  });
-
-  test('a tone answer picks neat or past, or nothing when unclear', () {
-    for (final s in [
-      '1',
-      '1번',
-      '일 번',
-      '첫 번째',
-      '첫째요',
-      '단정',
-      '단정한 말투로 해 줘',
-      '하나',
-    ]) {
-      expect(parseToneChoice(s), 'neat', reason: s);
-    }
-    for (final s in ['2', '2번이요', '이 번', '두 번째', '둘째', '전에', '전에 보낸 메일 말투']) {
-      expect(parseToneChoice(s), 'past', reason: s);
-    }
-    for (final s in ['', '음', '일단 써 줘', '단정한 거 말고 전에 보낸 거', '이번 메일']) {
-      expect(parseToneChoice(s), isNull, reason: s);
-    }
   });
 
   test('"몰라" and "나중에" said alone give up a blank', () {
@@ -247,19 +222,16 @@ void main() {
     expect(none, contains('잘 확인했습니다.\n'));
     final plain = replyPrompt(mail, '좋아요', tone: 't');
     expect(plain, contains('보내 드리겠습니다. 감사합니다.\n==='));
-    expect(plain, isNot(contains('용도:')));
   });
 
-  test('replyPrompt carries the purpose and never a name', () {
+  test('replyPrompt never has a name', () {
     final mail = Mail('a', 's', 'b', '짧음', '');
     final p = replyPrompt(
       mail,
       '좋아요',
       tone: 't',
       closing: closingPhrase('wish'),
-      purpose: purposeNote('work'),
     );
-    expect(p, contains('용도: 업무 메일이라 격식 있게.'));
     for (final q in [p, replyPrompt(mail, '좋아요', tone: 't', closing: '')]) {
       expect(q, isNot(contains('박건우')));
       expect(q, isNot(contains('드림')));

@@ -171,16 +171,15 @@ bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
 /// Asks Gemma for a business reply to [mail] from what the user [said], in
-/// [tone], with a `[blank]` and a question for each fact not said; or, with
+/// [tone] (none if null), with a `[blank]` and a question for each fact not said; or, with
 /// [previous], for that draft changed the way the user asked. [closing] is
-/// the closing line ('' for none) and [purpose] a hint; no name ever goes in.
+/// the closing line ('' for none); no name ever goes in.
 String replyPrompt(
   Mail mail,
   String said, {
-  required String tone,
+  String? tone,
   ReplyDraft? previous,
   String closing = '감사합니다.',
-  String purpose = '',
 }) {
   final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
   final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
@@ -193,8 +192,7 @@ String replyPrompt(
       ? '마무리 인사 줄은 쓰지 마세요'
       : '마무리 인사는 "$closing"로 끝내세요';
   return '받은 메일에 보낼 답장 본문을 한국어로 써 주세요. '
-      '말투: $tone. '
-      '${purpose.isEmpty ? '' : '용도: $purpose. '}'
+      '${tone == null ? '' : '말투: $tone. '}'
       '인사로 시작하는 비즈니스 답장으로, $finish. '
       '사용자가 한 말을 풀어서 쓰세요. '
       '사용자가 말하지 않은 사실(시간, 날짜, 숫자 등)은 지어내지 말고 '

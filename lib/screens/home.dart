@@ -10,7 +10,6 @@ import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
 import '../mail/profile.dart';
-import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -139,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onConnect: () => _push(_providerScreen(const ['처음 설정'])),
           // Its own route's navigator, whichever [_push] used.
           onDone: () => Navigator.of(context).pop(),
-          summaryReady: () => Summarizer.instance.installed,
+          downloads: isDesktop ? null : _downloads,
         ),
       ),
     );
@@ -429,7 +428,6 @@ class _HomeScreenState extends State<HomeScreen> {
       reader.stop();
       return setState(() => _asking = false);
     }
-    final count = _inbox.toReadCount;
     if (_inbox.toRead.isEmpty) {
       await reader.speak(
         _inbox.loading
@@ -443,7 +441,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _asking = true);
     // Listening only starts once the question ends, so the mic doesn't
     // hear the app's own voice.
-    final problem = await reader.speak('안 읽은 메일이 $count건 있어요. 읽어드릴까요?');
+    final problem = await reader.speak('${_inbox.recentLine}. 읽어드릴까요?');
     if (!mounted || !_asking) return;
     setState(() => _asking = false);
     // Cut off (a mail opened, or the mic tapped) or covered by another
@@ -869,10 +867,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
           // 01 voice home ⇄ 02 listening share this screen.
           if (_speech.listening || _asking) ...[
-            _Bubble(
-              '안 읽은 메일이 ${_inbox.toReadCount}건 있어요. 읽어드릴까요?',
-              hint: '"어, 해줘" 또는 "나중에"',
-            ),
+            _Bubble('${_inbox.recentLine}. 읽어드릴까요?', hint: '"어, 해줘" 또는 "나중에"'),
           ] else ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -927,7 +922,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '안 읽은 메일 ${_inbox.toReadCount}건을\n읽어드릴까요?',
+                      '${_inbox.recentLine}.\n읽어드릴까요?',
                       style: const TextStyle(
                         fontSize: 22,
                         height: 1.3,

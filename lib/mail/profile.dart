@@ -27,14 +27,6 @@ String signOffWord(String signOff) => switch (signOff) {
   _ => '드림',
 };
 
-/// What the mail is for, as a hint line for the model.
-String purposeNote(String purpose) => switch (purpose) {
-  'work' => '업무 메일이라 격식 있게',
-  'school' => '학교(교수·조교)와 주고받는 정중한 글',
-  'personal' => '개인 메일이라 부드럽게',
-  _ => '',
-};
-
 /// Name (+ 끝말), then 소속, then 연락처 only if [phoneInSignature]. '' without a name.
 String buildSignature({
   required String fullName,

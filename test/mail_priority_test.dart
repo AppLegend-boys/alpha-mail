@@ -44,6 +44,26 @@ void main() {
     expect(mailKind(const Mail('', '', '', '', '')), MailKind.normal);
   });
 
+  test('recentLine: 최근 안 읽은 메일 수와 그중 중요한 메일 수, 광고는 뺌', () {
+    final inbox = MailInbox()..accounts = [account];
+    inbox.unreadTotal[account.address] = 481; // never shown
+    inbox.unread[account.address] = [
+      mail('n1'),
+      mail('n2'),
+      mail('(광고) a', bulk: true),
+    ];
+    expect(inbox.recentLine, '최근 안 읽은 메일 2건이 있어요');
+    expect(inbox.recentLine, isNot(contains('481')));
+    inbox.unread[account.address] = [
+      mail('i1', flagged: true),
+      mail('n1'),
+      mail('i2', sender: 'minji@a.com'),
+    ];
+    inbox.notifyListeners();
+    expect(inbox.recentCount, 3);
+    expect(inbox.recentLine, '최근 안 읽은 메일 3건 중 중요한 메일 2건이 있어요');
+  });
+
   test('readOrder: 중요 → 일반 → 대량 발송, 광고 제외, 안에서는 받은 순서', () {
     final list = [
       mail('b1', bulk: true),

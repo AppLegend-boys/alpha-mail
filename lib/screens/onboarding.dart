@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../mail/mail_account.dart';
-import '../mail/tone.dart';
+import '../mail/summary.dart';
+import '../voice/model_downloads.dart';
+import '../voice/read_model.dart';
+import '../voice/speech.dart';
 import '../widgets.dart';
 import 'settings.dart';
 
@@ -109,41 +112,28 @@ class ProfileForm extends StatelessWidget {
   }
 
   List<Widget> _style() => [
-    _Choices('마무리 인사', settings.closing, const {
+    Choices('마무리 인사', settings.closing, const {
       'thanks': '감사합니다',
       'wish': '좋은 하루 보내세요',
       'none': '없음',
     }, (v) => onChanged(settings.copyWith(closing: v))),
-    _Choices('서명 끝말', settings.signOff, const {
+    Choices('서명 끝말', settings.signOff, const {
       'deurim': '드림',
       'ollim': '올림',
       'none': '없음',
     }, (v) => onChanged(settings.copyWith(signOff: v))),
-    _Choices('용도', settings.purpose, const {
-      'work': '업무',
-      'school': '학교',
-      'personal': '개인',
-      '': '정하지 않음',
-    }, (v) => onChanged(settings.copyWith(purpose: v))),
   ];
 }
 
 /// One pick out of [options] (value: label), under a grey [title].
-/// [onPick] null disables all; [off] values can't be picked.
-class _Choices extends StatelessWidget {
-  const _Choices(
-    this.title,
-    this.value,
-    this.options,
-    this.onPick, {
-    this.off = const {},
-  });
+/// [onPick] null disables all.
+class Choices extends StatelessWidget {
+  const Choices(this.title, this.value, this.options, this.onPick, {super.key});
 
   final String title;
   final String value;
   final Map<String, String> options;
   final void Function(String)? onPick;
-  final Set<String> off;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -161,9 +151,7 @@ class _Choices extends StatelessWidget {
                 ChoiceChip(
                   label: Text(label),
                   selected: key == value,
-                  onSelected: onPick == null || off.contains(key)
-                      ? null
-                      : (_) => onPick!(key),
+                  onSelected: onPick == null ? null : (_) => onPick!(key),
                 ),
             ],
           ),
@@ -184,10 +172,8 @@ class OnboardingScreen extends StatefulWidget {
     required this.accounts,
     required this.onConnect,
     required this.onDone,
-    this.summaryReady = _notReady,
+    this.downloads,
   });
-
-  static Future<bool> _notReady() async => false;
 
   final AppSettings settings;
   final ValueChanged<AppSettings> onChanged;
@@ -197,8 +183,8 @@ class OnboardingScreen extends StatefulWidget {
   final VoidCallback onConnect;
   final VoidCallback onDone;
 
-  /// The summary model is on the phone, so '전에 보낸 메일 말투' can work.
-  final Future<bool> Function() summaryReady;
+  /// The app's model download queue; without it the last step only explains.
+  final ModelDownloads? downloads;
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -208,20 +194,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   static const _last = 4;
   late var _settings = widget.settings;
   int _step = 0;
-
-  /// The 말투 note is being made; the buttons wait, so its result isn't lost.
-  bool _busy = false;
   bool _finished = false;
-  bool _summaryReady = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // A failing check just leaves 'past' hidden.
-    widget.summaryReady().then((ready) {
-      if (mounted) setState(() => _summaryReady = ready);
-    }, onError: (_) {});
-  }
 
   void _set(AppSettings s) => setState(() => _settings = s);
 
@@ -232,25 +205,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     widget.onDone();
   }
 
+  void _previous() {
+    widget.onChanged(_settings);
+    setState(() => _step--);
+  }
+
   void _next() {
     if (_step == _last) return _finish();
     widget.onChanged(_settings);
     setState(() => _step++);
-  }
-
-  Future<void> _pickTone(String choice) async {
-    setState(() => _busy = true);
-    final chosen = await chooseTone(_settings, choice, widget.accounts);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _settings = _settings.withTone(chosen.replyTone, chosen.replyToneNote);
-    });
-    if (choice == 'past' && chosen.replyTone != 'past') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
-      );
-    }
   }
 
   @override
@@ -261,7 +224,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       height: 1.5,
       color: colors.onSurfaceVariant,
     );
-    final canPast = widget.accounts.isNotEmpty && _summaryReady;
     final (title, body) = switch (_step) {
       0 => (
         'Alpha Mail에 오신 걸 환영해요',
@@ -312,22 +274,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       3 => (
         '답장 말투',
         <Widget>[
-          _Choices(
+          Choices(
             '말로 한 답장 초안의 말투',
             _settings.replyTone,
-            toneNames,
-            _busy ? null : _pickTone,
-            // It's made from sent mail by the summary model, so it needs both.
-            off: {if (!canPast) 'past'},
+            {
+              for (final e in toneNames.entries)
+                if (e.key != 'past') e.key: e.value,
+            },
+            (tone) =>
+                setState(() => _settings = _settings.copyWith(replyTone: tone)),
           ),
-          if (!canPast) ...[
-            Text('전에 보낸 메일 말투는 요약 모델을 받은 뒤 설정에서 고를 수 있어요.', style: note),
-            const SizedBox(height: 16),
-          ],
-          if (_busy) ...[
-            Text('말투를 확인하고 있어요', style: note),
-            const SizedBox(height: 16),
-          ],
           ProfileForm(
             settings: _settings,
             onChanged: _set,
@@ -336,20 +292,31 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ],
       ),
       _ => (
-        '준비 안내',
+        'AI 모델 받기',
         <Widget>[
-          Text('마이크와 알림 권한은 처음 쓸 때 앱이 물어봐요.', style: note),
+          Text(
+            '음성 인식·읽기·요약은 이 기기 안의 AI 모델이 해요. 모두 합쳐 약 3GB라 '
+            'Wi-Fi 연결을 권장해요. 화면을 꺼도, 이 화면을 닫아도 계속 받아요.',
+            style: note,
+          ),
+          const SizedBox(height: 16),
+          if (widget.downloads case final downloads?)
+            _ModelsStep(downloads)
+          else
+            Text('음성 모델(약 240MB)과 요약 모델(약 2.6GB)은 필요할 때 받아요.', style: note),
           const SizedBox(height: 8),
-          Text('음성 모델(약 240MB)과 요약 모델(약 2.6GB)은 필요할 때 받아요.', style: note),
+          Text('지금 안 받아도 돼요. 처음 쓸 때 앱이 물어보고, 설정에서도 받을 수 있어요.', style: note),
+          const SizedBox(height: 8),
+          Text('마이크와 알림 권한은 처음 쓸 때 앱이 물어봐요.', style: note),
         ],
       ),
     };
     // Back counts as 건너뛰기, so leaving keeps this step's input and
-    // doesn't ask again; ignored while the 말투 note is being made.
+    // doesn't ask again.
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_busy) _finish();
+        if (!didPop) _finish();
       },
       child: AppPage(
         trail: const ['처음 설정'],
@@ -358,15 +325,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           icon: _step == _last
               ? Icons.check_rounded
               : Icons.arrow_forward_rounded,
-          onWrite: _busy ? () {} : _next,
+          onWrite: _next,
         ),
         children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: _busy ? null : _finish,
-              child: const Text('건너뛰기'),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Not on step 1; an empty box keeps 건너뛰기 on the right.
+              _step == 0
+                  ? const SizedBox.shrink()
+                  : TextButton(onPressed: _previous, child: const Text('이전')),
+              TextButton(onPressed: _finish, child: const Text('건너뛰기')),
+            ],
           ),
           ScreenTitle('${_step + 1} / ${_last + 1}', title),
           const SizedBox(height: 20),
@@ -379,6 +349,141 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           const SizedBox(height: 96), // room above the floating button
         ],
       ),
+    );
+  }
+}
+
+/// The three AI models to download, each with its own 받기 button. The
+/// speech and read models go through [ModelDownloads], one at a time; the
+/// summary model has its own downloader and can run beside them.
+class _ModelsStep extends StatefulWidget {
+  const _ModelsStep(this.downloads);
+
+  final ModelDownloads downloads;
+
+  @override
+  State<_ModelsStep> createState() => _ModelsStepState();
+}
+
+class _ModelsStepState extends State<_ModelsStep> {
+  /// Null while it is being looked up.
+  bool? _summaryOn;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.downloads.refreshOnPhone();
+    Summarizer.instance.progress.addListener(_summaryMoved);
+    _checkSummary();
+  }
+
+  @override
+  void dispose() {
+    Summarizer.instance.progress.removeListener(_summaryMoved);
+    super.dispose();
+  }
+
+  /// A finished (or failed) download leaves the progress null.
+  void _summaryMoved() {
+    if (Summarizer.instance.progress.value == null) _checkSummary();
+  }
+
+  Future<void> _checkSummary() async {
+    var on = false;
+    try {
+      on = await Summarizer.instance.installed;
+    } catch (_) {
+      // Looked up again when the step is reopened; shown as not installed.
+    }
+    if (mounted) setState(() => _summaryOn = on);
+  }
+
+  Widget _row(
+    String title,
+    String size,
+    IconData icon, {
+    required bool done,
+    int? percent,
+    required bool failed,
+    required VoidCallback? onGet,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return MenuRow(
+      title,
+      done
+          ? '받았어요'
+          : percent != null
+          ? '받는 중 $percent%'
+          : failed
+          ? '받지 못했어요. 다시 받아 보세요'
+          : size,
+      icon: icon,
+      trailing: done
+          ? Icon(Icons.check_circle_rounded, color: colors.primary)
+          : percent != null
+          ? SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                value: percent / 100,
+              ),
+            )
+          : FilledButton.tonal(
+              onPressed: onGet,
+              // The app theme's full-width minimum can't sit in a row.
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+              child: Text(failed ? '다시 받기' : '받기'),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final downloads = widget.downloads;
+    final summary = Summarizer.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([downloads, summary.progress]),
+      builder: (context, _) {
+        // One model at a time through [downloads]; the others wait.
+        final busy = downloads.downloading != null;
+        int? percentOf(DownloadModel m) => downloads.downloading == m
+            ? (downloads.fraction * 100).floor()
+            : null;
+        return MenuGroup(
+          children: [
+            _row(
+              '음성 인식',
+              SpeechModel.senseVoice.size,
+              Icons.mic_none_rounded,
+              done: downloads.onPhone.contains(SpeechModel.senseVoice),
+              percent: percentOf(SpeechModel.senseVoice),
+              failed: downloads.failed == SpeechModel.senseVoice,
+              onGet: busy
+                  ? null
+                  : () => downloads.start(SpeechModel.senseVoice),
+            ),
+            _row(
+              '읽기 목소리',
+              ReadModel.supertonic.size,
+              Icons.record_voice_over_outlined,
+              done: downloads.onPhone.contains(ReadModel.supertonic),
+              percent: percentOf(ReadModel.supertonic),
+              failed: downloads.failed == ReadModel.supertonic,
+              onGet: busy ? null : () => downloads.start(ReadModel.supertonic),
+            ),
+            _row(
+              '요약·답장',
+              '약 ${Summarizer.sizeLabel}',
+              Icons.auto_awesome_outlined,
+              done: _summaryOn == true,
+              percent: summary.progress.value,
+              failed: summary.failed,
+              onGet: _summaryOn == null ? null : summary.download,
+            ),
+          ],
+        );
+      },
     );
   }
 }
