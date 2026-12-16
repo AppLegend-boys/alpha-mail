@@ -164,15 +164,15 @@ void main() {
   test('speakable puts what the voice would spell out into words', () {
     expect(
       speakable('회의는 2026.11.11 14:30, 문의 010-1234-5678'),
-      '회의는 2026년 11월 11일 14시 30분, 문의 공일공, 일이삼사, 오육칠팔',
+      '회의는 이천이십육년 십일월 십일일 십사시 삼십분, 문의 공일공, 일이삼사, 오육칠팔',
     );
     expect(speakable('hong@naver.com 으로 회신 😀👍🏻'), '이메일 주소 으로 회신 ');
     expect(
       speakable('₩10,000 / \$5 / 3~5일 ㅋㅋㅋ!!!'),
-      '10,000원 / 5달러 / 3에서 5일 !',
+      '만원 / 오달러 / 삼일에서 오일 !',
     );
     expect(speakable('=====\n★ 공지 ★\nhttps://a.com/x'), ' \n 공지 \n링크');
-    expect(speakable('9:00 출발'), '9시 출발');
+    expect(speakable('9:00 출발'), '구시 출발');
   });
 
   test('spokenBody leaves out quoted mail, signature and footer', () {
@@ -224,11 +224,11 @@ void main() {
       '네.',
     );
     // 5. Years and price ranges are not phone numbers; 1588 numbers are.
-    expect(speakable('1990-2000년대'), '1990-2000년대');
-    expect(speakable('1500-2000원'), '1500-2000원');
+    expect(speakable('1990-2000년대'), '천구백구십년에서 이천년대');
+    expect(speakable('1500-2000원'), '천오백에서 이천원');
     expect(speakable('고객센터 1588-1234'), '고객센터 일오팔팔, 일이삼사');
     // 6. A time range keeps its 에서.
-    expect(speakable('10:00~12:00'), '10시에서 12시');
+    expect(speakable('10:00~12:00'), '십시에서 십이시');
   });
 
   test('htmlToText keeps line breaks and drops markup', () {
@@ -301,6 +301,9 @@ void main() {
       '확인하고 있어요',
     );
     expect(pillText(VoiceStep.reading).$1, '메일 읽는 중');
+    // Without the model only the fixed answers work, so only they're offered.
+    expect(pillText(VoiceStep.idle, gemma: false).$2, '“어, 해줘” 또는 “나중에”');
+    expect(pillText(VoiceStep.idle).$2, '“지메일부터 읽어 줘”처럼');
     expect(pillText(VoiceStep.reading, paused: true), ('멈췄어요', '눌러서 이어 듣기'));
   });
 

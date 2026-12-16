@@ -298,10 +298,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final settings = widget.settings;
     setState(() => _step = _Step.drafting);
     await _mute();
-    if (mail == null ||
-        settings == null ||
-        !await Summarizer.instance.installed) {
-      return _confirm();
+    // A new mail, or a screen opened without settings: dictation as ever.
+    if (mail == null || settings == null) return _confirm();
+    // Said, not just shown: the user may not be looking at the card.
+    if (!await Summarizer.instance.installed) {
+      return _confirm(lead: '요약 모델을 받기 전이라 말씀하신 그대로 적었어요.');
     }
     ReplyDraft? draft;
     // A second try with the same prompt: a bad first draft is often a fluke.
@@ -313,6 +314,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             mail,
             said,
             tone: toneFor(settings),
+            greeting: replyGreeting(settings),
             closing: closingPhrase(settings.closing),
           ),
         );
@@ -326,12 +328,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
       }
     }
     if (!mounted || _step != _Step.drafting) return;
-    if (draft == null) return _confirm();
+    if (draft == null) {
+      return _confirm(lead: '초안을 쓰지 못해서 말씀하신 그대로 적었어요.');
+    }
     _body.text = withSignature(draft.text, widget.signature);
     _open = blanksIn(draft.text);
     _asking = draft.blanks;
     if (_asking.length > 3) return _stopSaying('빈칸이 많아서 직접 채워 주세요.');
-    if (_asking.isEmpty) return _stopSaying(_shown);
+    if (_asking.isEmpty) return _drafted();
     _misses = 0;
     _askBlank('초안을 작성했어요. ${_asking.first.question}');
   }
@@ -359,14 +363,18 @@ class _ComposeScreenState extends State<ComposeScreen> {
     _body.text = fillBlank(_body.text, _asking.first.label, said);
     _asking = _asking.skip(1).toList();
     _misses = 0;
-    if (_asking.isEmpty) return _stopSaying(_shown);
+    if (_asking.isEmpty) return _drafted();
     _askBlank(_asking.first.question);
   }
 
-  // Not "보낼까요?": a Gemma draft goes only by the button, once looked at.
-  static const _shown = '초안을 띄웠어요. 확인하고 보내기를 눌러 주세요.';
+  /// The draft is written: voice mode, used without looking, asks
+  /// 보낼까요? (a bare yes only); otherwise it waits for the button.
+  void _drafted() => widget.settings?.screenMode == 'voice'
+      ? _confirm()
+      : _stopSaying('초안을 띄웠어요. 확인하고 보내기를 눌러 주세요.');
 
-  Future<void> _confirm() async {
+  /// [lead] says first why the body is as it is.
+  Future<void> _confirm({String lead = ''}) async {
     setState(() => _step = _Step.talking);
     await _mute();
     if (!mounted || _step != _Step.talking) return;
@@ -378,7 +386,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final whole = _body.text.trim();
     final body = stripSignature(whole, widget.signature);
     if (!await _say(
-      '$to에게 이렇게 보낼게요. $body. '
+      '$lead $to에게 이렇게 보낼게요. $body. '
       '${body == whole ? '' : '서명은 자동으로 붙어요. '}'
       '보낼까요? 보내, 다시, 취소 중에 말씀해 주세요.',
     )) {

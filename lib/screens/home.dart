@@ -10,6 +10,7 @@ import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
 import '../mail/profile.dart';
+import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -119,6 +120,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // Only here, once: saves from the onboarding itself don't reopen it.
       // Before _autoRun, so [_open] already holds it back.
       if (!settings.onboarded) _openOnboarding();
+      if (!isDesktop) Summarizer.instance.fetchOnWifi();
       _autoRun();
     });
   }
@@ -463,7 +465,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String get _question => '${_inbox.recentLine}. 읽어드릴까요?';
 
   /// Reads [mails] on the mail screen, then the next unread ones.
-  Future<void> _brief(List<Mail> mails) => _push(
+  Future<void> _brief(List<Mail> mails, {bool leaveOnStop = false}) => _push(
     BriefingScreen(
       from: [homeLabel],
       mails: mails,
@@ -471,6 +473,7 @@ class _HomeScreenState extends State<HomeScreen> {
       speech: _speech,
       settings: _settings,
       onMore: _inbox.accounts.isEmpty ? null : _inbox.more,
+      leaveOnStop: leaveOnStop,
     ),
   );
 
@@ -874,6 +877,7 @@ class _HomeScreenState extends State<HomeScreen> {
             DownloadBanner(_downloads),
             const SizedBox(height: 20),
           ],
+          if (!isDesktop) const SummaryNotice(),
           // 01 voice home ⇄ 02 listening share this screen.
           if (_speech.listening || _asking) ...[
             _Bubble(_question, hint: '"어, 해줘" 또는 "나중에"'),
@@ -1040,7 +1044,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           : onMic,
                       onOpenMail: _openMail,
                       onCompose: _openCompose,
-                      onBrief: _brief,
+                      onBrief: (mails) => _brief(mails, leaveOnStop: true),
                       onSaveSettings: _saveSettings,
                       onSettings: _openSettings,
                       onConnect: _openConnect,

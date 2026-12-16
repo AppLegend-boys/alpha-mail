@@ -66,8 +66,14 @@ class Summarizer {
   Summarizer._();
   static final instance = Summarizer._();
 
+  // Pinned: on 2026-12-14 main got a new build that this flutter_gemma's
+  // LiteRT-LM can't open ("Weights section offset is only supported for GPU
+  // backend"). Move both together, after checking it opens on a phone.
   static const _url =
-      'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm';
+      'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/0cf3bf1bda4b23e529296ca85ea8ba97807e027c/gemma-4-E2B-it.litertlm';
+
+  /// The pinned file's size, to tell it from the build main served.
+  static const _bytes = 2588147712;
   static const _file = 'gemma-4-E2B-it.litertlm';
   static const sizeLabel = '2.6GB';
 
@@ -122,7 +128,10 @@ class Summarizer {
           '요약 모델을 내려받고 있어요',
           '{progress} 받았어요. 앱을 닫아도 계속 받아요',
         ),
-        complete: const bd.TaskNotification('요약 모델을 다 받았어요', '메일을 열면 바로 요약해요'),
+        complete: const bd.TaskNotification(
+          '요약 모델을 다 받았어요',
+          '이제 중요 메일 분류·요약·답장 초안을 써요',
+        ),
         error: const bd.TaskNotification('요약 모델을 받지 못했어요', '앱을 열고 다시 받아 주세요'),
         progressBar: true,
       );
@@ -139,6 +148,15 @@ class Summarizer {
           when await downloader.resume(task)) {
         progress.value ??= (record.progress * 100).floor();
       }
+    }
+    // A finished file of another build (main's, fetched before the pin)
+    // never opens: dropped, so it's fetched again on Wi-Fi.
+    final file = await _path;
+    if (await downloader.taskForId(_task.taskId) == null &&
+        await file.exists() &&
+        await file.length() != _bytes) {
+      debugPrint('summary model of another build, deleted');
+      await file.delete();
     }
     await FlutterGemma.initialize();
   }
@@ -179,13 +197,29 @@ class Summarizer {
   Future<void> download() async {
     await _ready();
     if (progress.value != null) return;
-    failed = false;
     progress.value = 0;
-    final downloader = bd.FileDownloader();
     // Lets the progress notification show while the app is closed; the
     // download works without it.
-    await downloader.permissions.request(bd.PermissionType.notifications);
-    if (!await downloader.enqueue(_task)) {
+    await bd.FileDownloader().permissions.request(
+      bd.PermissionType.notifications,
+    );
+    await _enqueue(_task);
+  }
+
+  /// At launch, without asking: 2.4 GB is too long a wait to put before
+  /// the app, which works without the model meanwhile. Wi-Fi only, so no
+  /// mobile data goes on it; a failed one is tried again next launch.
+  // shortcut: queued for Wi-Fi it shows as 받는 중 0%, and a tap on 받기
+  // can't move it to mobile data; add a "Wi-Fi 기다리는 중" state if asked.
+  Future<void> fetchOnWifi() async {
+    if (await installed || progress.value != null) return;
+    progress.value = 0;
+    await _enqueue(_task.copyWith(requiresWiFi: true));
+  }
+
+  Future<void> _enqueue(bd.DownloadTask task) async {
+    failed = false;
+    if (!await bd.FileDownloader().enqueue(task)) {
       failed = true;
       progress.value = null;
     }

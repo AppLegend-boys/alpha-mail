@@ -196,9 +196,9 @@ void main() {
     await tester.pump();
     expect(find.text('음성 인식'), findsOneWidget);
     expect(find.text('읽기 목소리'), findsOneWidget);
-    expect(find.text('요약·답장'), findsOneWidget);
+    expect(find.text('요약·답장'), findsNothing);
     expect(find.text('약 240MB'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '받기'), findsNWidgets(3));
+    expect(find.widgetWithText(FilledButton, '받기'), findsNWidgets(2));
     // One at a time: while the speech model comes, the read voice waits.
     downloads.downloading = SpeechModel.senseVoice;
     downloads.notifyListeners();

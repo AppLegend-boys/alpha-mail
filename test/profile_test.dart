@@ -152,7 +152,7 @@ void main() {
   test('recipientForSpeech survives speakable', () {
     final spoken = speakable(recipientForSpeech('minji@naver.com'));
     expect(spoken, contains('minji'));
-    expect(spoken, contains('naver'));
+    expect(spoken, contains('네이버'));
     expect(spoken, isNot(contains('이메일 주소')));
   });
 

@@ -298,7 +298,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         'AI 모델 받기',
         <Widget>[
           Text(
-            '음성 인식·읽기·요약은 이 기기 안의 AI 모델이 해요. 모두 합쳐 약 3GB라 '
+            '음성 인식·읽기는 이 기기 안의 AI 모델이 해요. 합쳐 약 640MB라 '
             'Wi-Fi 연결을 권장해요. 화면을 꺼도, 이 화면을 닫아도 계속 받아요.',
             style: note,
           ),
@@ -306,9 +306,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           if (widget.downloads case final downloads?)
             _ModelsStep(downloads)
           else
-            Text('음성 모델(약 240MB)과 요약 모델(약 2.6GB)은 필요할 때 받아요.', style: note),
+            Text('음성 모델(약 240MB)은 필요할 때 받아요.', style: note),
           const SizedBox(height: 8),
           Text('지금 안 받아도 돼요. 처음 쓸 때 앱이 물어보고, 설정에서도 받을 수 있어요.', style: note),
+          const SizedBox(height: 8),
+          Text(
+            '요약·답장 모델(약 ${Summarizer.sizeLabel})은 Wi-Fi에 연결되면 알아서 받아요. '
+            '그동안에도 앱은 그대로 쓸 수 있어요.',
+            style: note,
+          ),
           const SizedBox(height: 8),
           Text('마이크와 알림 권한은 처음 쓸 때 앱이 물어봐요.', style: note),
         ],
@@ -356,9 +362,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 }
 
-/// The three AI models to download, each with its own 받기 button. The
-/// speech and read models go through [ModelDownloads], one at a time; the
-/// summary model has its own downloader and can run beside them.
+/// The speech and read models to download, each with its own 받기 button,
+/// one at a time through [ModelDownloads]. The summary model isn't here: the
+/// app fetches it on Wi-Fi by itself.
 class _ModelsStep extends StatefulWidget {
   const _ModelsStep(this.downloads);
 
@@ -369,36 +375,10 @@ class _ModelsStep extends StatefulWidget {
 }
 
 class _ModelsStepState extends State<_ModelsStep> {
-  /// Null while it is being looked up.
-  bool? _summaryOn;
-
   @override
   void initState() {
     super.initState();
     widget.downloads.refreshOnPhone();
-    Summarizer.instance.progress.addListener(_summaryMoved);
-    _checkSummary();
-  }
-
-  @override
-  void dispose() {
-    Summarizer.instance.progress.removeListener(_summaryMoved);
-    super.dispose();
-  }
-
-  /// A finished (or failed) download leaves the progress null.
-  void _summaryMoved() {
-    if (Summarizer.instance.progress.value == null) _checkSummary();
-  }
-
-  Future<void> _checkSummary() async {
-    var on = false;
-    try {
-      on = await Summarizer.instance.installed;
-    } catch (_) {
-      // Looked up again when the step is reopened; shown as not installed.
-    }
-    if (mounted) setState(() => _summaryOn = on);
   }
 
   Widget _row(
@@ -444,9 +424,8 @@ class _ModelsStepState extends State<_ModelsStep> {
   @override
   Widget build(BuildContext context) {
     final downloads = widget.downloads;
-    final summary = Summarizer.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([downloads, summary.progress]),
+      listenable: downloads,
       builder: (context, _) {
         // One model at a time through [downloads]; the others wait.
         final busy = downloads.downloading != null;
@@ -474,15 +453,6 @@ class _ModelsStepState extends State<_ModelsStep> {
               percent: percentOf(ReadModel.supertonic),
               failed: downloads.failed == ReadModel.supertonic,
               onGet: busy ? null : () => downloads.start(ReadModel.supertonic),
-            ),
-            _row(
-              '요약·답장',
-              '약 ${Summarizer.sizeLabel}',
-              Icons.auto_awesome_outlined,
-              done: _summaryOn == true,
-              percent: summary.progress.value,
-              failed: summary.failed,
-              onGet: _summaryOn == null ? null : summary.download,
             ),
           ],
         );

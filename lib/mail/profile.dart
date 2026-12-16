@@ -13,6 +13,16 @@ String callName(String fullName) {
   return fullName.trim();
 }
 
+/// A reply's first line: "안녕하세요. 경영지원팀 박건우입니다.", or just
+/// "안녕하세요." without a name.
+String replyGreeting(AppSettings s) {
+  final who = [
+    s.affiliation.trim(),
+    s.fullName.trim(),
+  ].where((p) => p.isNotEmpty).join(' ');
+  return s.fullName.trim().isEmpty ? '안녕하세요.' : '안녕하세요. $who입니다.';
+}
+
 /// 마무리 인사; '' for none. Unknown values fall back to the default.
 String closingPhrase(String closing) => switch (closing) {
   'wish' => '좋은 하루 보내세요.',

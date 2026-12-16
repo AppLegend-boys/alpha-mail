@@ -246,6 +246,14 @@ void aiTests() {
     expect(account.aiImportant, {1});
   });
 
+  test('이어서 가져온 오래된 메일도 넘겨주면 판단함', () async {
+    final inbox = MailInbox(judge: (_) async => '중요')..accounts = [account];
+    inbox.unread[account.address] = [unread(9, '새 메일')];
+    await inbox.judgeImportance(account, [unread(3, '지난주 메일')]);
+    // Only the page handed over, not the first page again.
+    expect(account.aiImportant, {3});
+  });
+
   test('판단은 저장되어 다시 켜도 묻지 않고, 계정을 지우면 같이 지움', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     FlutterSecureStorage.setMockInitialValues({});

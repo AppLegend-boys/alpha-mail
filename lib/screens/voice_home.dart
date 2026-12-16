@@ -16,6 +16,7 @@ import '../widgets.dart';
 import 'help.dart';
 import 'mail_view.dart';
 import 'settings.dart';
+import 'voice_settings.dart';
 
 /// What the voice home is doing; everything but [idle] is the chat (B).
 enum VoiceStep {
@@ -30,24 +31,29 @@ enum VoiceStep {
 }
 
 /// The pill's two lines. [again] is listening after a miss, [checking]
-/// while the last words are still being written down.
+/// while the last words are still being written down. Without [gemma] only
+/// the fixed answers are offered, which is all it then understands.
 (String, String) pillText(
   VoiceStep step, {
   bool paused = false,
   bool again = false,
   bool checking = false,
+  bool gemma = true,
 }) => paused
     ? ('멈췄어요', '눌러서 이어 듣기')
     : switch (step) {
         VoiceStep.asking => ('물어보는 중', '잠시 들어 주세요'),
         VoiceStep.listening when checking => ('확인하고 있어요', '잠시만요'),
         VoiceStep.listening when again => ('다시 듣고 있어요', '조용한 곳에서 조금 크게'),
-        VoiceStep.listening => ('듣고 있어요', '“지메일부터 읽어 줘”처럼'),
+        VoiceStep.listening => ('듣고 있어요', gemma ? '“지메일부터 읽어 줘”처럼' : _fixed),
         VoiceStep.reading => ('메일 읽는 중', '메일 화면에서 읽고 있어요'),
         VoiceStep.done => ('다 읽었어요', '눌러서 다시 말하기'),
         VoiceStep.failed => ('연결을 기다려요', '눌러서 다시 시도'),
-        VoiceStep.waiting || VoiceStep.idle => ('눌러서 말하기', '“지메일부터 읽어 줘”처럼'),
+        VoiceStep.waiting ||
+        VoiceStep.idle => ('눌러서 말하기', gemma ? '“지메일부터 읽어 줘”처럼' : _fixed),
       };
+
+const _fixed = '“어, 해줘” 또는 “나중에”';
 
 /// 음성 모드 home: one big mic (A). Tapping it turns this screen into a
 /// chat (B) that asks, listens and reads the unread mail aloud, with the
@@ -160,6 +166,11 @@ class _VoiceHomeState extends State<VoiceHome> {
     super.initState();
     _homeOnSpeech = _s.onSpeech;
     _s.onSpeech = _onSpeech;
+    // For the pill's hint before the first ask; each ask looks again.
+    Summarizer.instance.installed.then(
+      (on) => mounted ? setState(() => _gemma = on) : null,
+      onError: (_) {},
+    );
   }
 
   @override
@@ -443,7 +454,7 @@ class _VoiceHomeState extends State<VoiceHome> {
         ? '아래 버튼으로 골라 주세요.'
         : _gemma
         ? '“중요한 메일만 읽어 줘”, “지난달 김민지 메일 찾아 줘”처럼 말씀해 주세요.'
-        : '“어, 해줘” 또는 “나중에”라고 말씀해 주세요.';
+        : '요약 모델을 받기 전이라 “어, 해줘” 또는 “나중에”만 알아들어요.';
     setState(() {
       _step = again ? VoiceStep.asking : VoiceStep.waiting;
       if (!heard) _say('잘 들리지 않았어요', mine: true, miss: true);
@@ -582,6 +593,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       paused: _paused,
       again: _misses > 0,
       checking: _s.partial == '…' || _thinking,
+      gemma: _gemma,
     );
     final soft =
         _paused ||
@@ -679,6 +691,8 @@ class _VoiceHomeState extends State<VoiceHome> {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    const SummaryNotice(compact: true),
                   ],
                 ),
               ),

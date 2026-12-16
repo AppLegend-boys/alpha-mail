@@ -85,8 +85,6 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   /// 20 per account older than the oldest of [done] there (the page fetched
   /// at launch holds only the newest 20). [done] and ads left out, important
   /// first.
-  // shortcut: older pages aren't run through the importance model, so an ad
-  // it would have caught can be read; judge them too if that annoys.
   Future<List<Mail>> more(List<Mail> done) async {
     final seen = {for (final m in done) mailKey(m)};
     await refresh();
@@ -101,10 +99,21 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
                   debugPrint('Older unread on ${a.address} failed: $e');
                   return const <Mail>[];
                 },
-              ),
+              )
+              .then((mails) => (a, mails)),
+    ]);
+    // Judged like the first page, so important mail goes first; waited for
+    // only briefly, the rest is judged behind the reading for next time.
+    // shortcut: 8 s is a guess; tune it once judging is timed on a phone.
+    await Future.any([
+      Future.wait([for (final (a, mails) in older) judgeImportance(a, mails)]),
+      Future<void>.delayed(const Duration(seconds: 8)),
     ]);
     return readOrder([
-      for (final m in mergeFound([mails, ...older], limit: 1 << 30))
+      for (final m in mergeFound([
+        mails,
+        for (final (_, page) in older) page,
+      ], limit: 1 << 30))
         if (seen.add(mailKey(m))) m,
     ]);
   }
@@ -295,13 +304,14 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
 
   /// Adds what the model finds among the unread to what the rules found.
   /// Without the model, or if it fails, the rules stand alone.
-  Future<void> judgeImportance(MailAccount account) =>
-      _judging = _judging.then((_) => _judgeUnread(account));
+  /// Judges [account]'s unread mail, or [mails] of it (an older page).
+  Future<void> judgeImportance(MailAccount account, [List<Mail>? mails]) =>
+      _judging = _judging.then((_) => _judgeUnread(account, mails));
 
-  Future<void> _judgeUnread(MailAccount account) async {
+  Future<void> _judgeUnread(MailAccount account, List<Mail>? mails) async {
     final judged = _verdicts[account.address] ??= {};
     final asked = [
-      for (final m in unread[account.address] ?? const <Mail>[])
+      for (final m in mails ?? unread[account.address] ?? const <Mail>[])
         if (!judged.containsKey(m.uid) &&
             (mailKind(m) == MailKind.normal || mailKind(m) == MailKind.bulk))
           m,

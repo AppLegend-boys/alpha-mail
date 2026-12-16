@@ -199,36 +199,42 @@ bool _sameDay(DateTime a, DateTime b) =>
 
 /// Asks Gemma for a business reply to [mail] from what the user [said], in
 /// [tone] (none if null), with a `[blank]` and a question for each fact not
-/// said. [closing] is the closing line ('' for none); no name ever goes in.
+/// said. It starts with the line [greeting] and ends with [closing] ('' for
+/// none), each on a line of its own; no signature goes in.
 String replyPrompt(
   Mail mail,
   String said, {
   String? tone,
+  String greeting = '안녕하세요.',
   String closing = '감사합니다.',
 }) {
   final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
   final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
   final ask = '사용자가 답장으로 하고 싶은 말: $said\n';
-  final end = closing.isEmpty ? '' : ' $closing';
+  final end = closing.isEmpty ? '' : '\n$closing';
   final finish = closing.isEmpty
       ? '마무리 인사 줄은 쓰지 마세요'
-      : '마무리 인사는 "$closing"로 끝내세요';
+      : '마지막 줄은 "$closing"로 쓰세요';
   return '받은 메일에 보낼 답장 본문을 한국어로 써 주세요. '
       '${tone == null ? '' : '말투: $tone. '}'
-      '인사로 시작하는 비즈니스 답장으로, $finish. '
-      '사용자가 한 말을 풀어서 쓰세요. '
+      '비즈니스 답장으로, 첫 줄은 "$greeting" 그대로 쓰고, 그다음 줄부터 '
+      '본문을 쓰고, $finish. '
+      '사용자가 한 말을 정중한 문장으로 풀어서 쓰세요. 말 끝의 "~라고 보내", '
+      '"~다고 답장해"는 보내 달라는 지시라서 본문에 넣지 말고, 그 앞의 내용만 쓰세요. '
       '사용자가 말하지 않은 사실(시간, 날짜, 숫자 등)은 지어내지 말고 '
       '[시간]처럼 대괄호 한 덩어리 빈칸으로 두세요. '
-      '서명이나 보내는 사람의 이름은 쓰지 마세요. '
-      '사용자의 말이 받은 메일의 제안에 대한 답일 때만 그 제안을 되받아 쓰세요. '
+      '서명은 쓰지 마세요. 보내는 사람의 이름은 첫 줄에만 쓰세요. '
+      '사용자의 말이 받은 메일의 제안이나 요청에 대한 답일 때만 그것을 되받아 쓰세요. '
       '마크다운, 제목, 따옴표, 설명은 쓰지 마세요.\n'
       '출력 형식: 본문, 그다음 줄에 ===만 쓰고, 빈칸마다 한 줄씩 '
       '"[라벨] 질문"을 쓰세요. 빈칸이 없으면 ===와 질문은 쓰지 마세요.\n'
       '예 1) 사용자: "내일 보낼게요"\n'
-      '안녕하세요. 내일 [시간]까지 보내 드리겠습니다.$end\n===\n'
+      '$greeting\n내일 [시간]까지 보내 드리겠습니다.$end\n===\n'
       '[시간] 몇 시까지라고 할까요?\n'
       '예 2) 사용자: "확인했어요"\n'
-      '안녕하세요. 보내 주신 메일 잘 확인했습니다.$end\n\n'
+      '$greeting\n보내 주신 메일 잘 확인했습니다.$end\n'
+      '예 3) 사용자: "했다고 보내" (받은 메일: 견적서 요청)\n'
+      '$greeting\n말씀하신 견적서 건은 완료했습니다.$end\n\n'
       '$ask\n'
       '받은 메일\n보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
 }

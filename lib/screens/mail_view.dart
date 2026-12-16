@@ -55,6 +55,7 @@ class BriefingScreen extends StatefulWidget {
     this.autoRead = true,
     this.speech,
     this.onMore,
+    this.leaveOnStop = false,
     this.settings,
   });
 
@@ -75,6 +76,10 @@ class BriefingScreen extends StatefulWidget {
   /// Starts reading as soon as a mail shows; off when opened from a list,
   /// where the user may just be looking.
   final bool autoRead;
+
+  /// "그만" closes the screen once it's said so: the voice home, which can't
+  /// be reached by voice from here, is where talking goes on.
+  final bool leaveOnStop;
 
   /// The next unread mails once the last of [mails] was read, given what
   /// was read; read on without asking. Null ends there.
@@ -343,7 +348,7 @@ class _BriefingScreenState extends State<BriefingScreen>
       final said = s.heard.trim();
       s.clear();
       // "그만" leaves the bundle unread.
-      if (quickCommand(said) == Quick.stop) return _stopReading();
+      if (quickCommand(said) == Quick.stop) return _quit();
       // Until the mic restarts it may hear the app, so only "다음" counts.
       final each = _answering
           ? bundleAnswer(said)
@@ -388,9 +393,7 @@ class _BriefingScreenState extends State<BriefingScreen>
   void _obey(Quick q) {
     switch (q) {
       case Quick.stop:
-        _auto = false;
-        _reader.stop();
-        _unhear();
+        _quit();
       case Quick.next:
         _reader.stop();
         _readNext();
@@ -469,6 +472,18 @@ class _BriefingScreenState extends State<BriefingScreen>
     _auto = widget.autoRead;
     _whole = whole;
     _read(whole: whole);
+  }
+
+  /// "그만" (or Gemma hearing one): stops, and with [leaveOnStop] goes back
+  /// once that's been said.
+  void _quit() {
+    _stopReading();
+    if (!widget.leaveOnStop) return;
+    _reader.speak('알겠어요. 필요하면 다시 불러 주세요.').then((problem) {
+      if (!mounted || problem == Reader.cut) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      Navigator.of(context).pop();
+    });
   }
 
   void _stopReading() {

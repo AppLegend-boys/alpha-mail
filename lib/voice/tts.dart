@@ -124,6 +124,8 @@ class _TtsWorker {
 /// Reads text aloud with Supertonic 3, on the phone: the text never leaves
 /// it. Sentence by sentence, voicing the next while the current one plays.
 class Reader {
+  static const _playbackRate = 1.5;
+
   Reader._() {
     // An error event would otherwise leave a sentence waiting forever.
     _player.onPlayerComplete.listen(
@@ -247,11 +249,15 @@ class Reader {
       if (length == Duration.zero) continue;
       final playing = _playing = Completer();
       try {
+        await _player.setPlaybackRate(_playbackRate);
         await _player.play(DeviceFileSource(path));
         // Android pauses without telling on a lost or refused audio focus
         // (a call, another app's music), and no completion ever comes.
         await playing.future.timeout(
-          length + const Duration(seconds: 2),
+          Duration(
+                microseconds: (length.inMicroseconds / _playbackRate).round(),
+              ) +
+              const Duration(seconds: 2),
           onTimeout: _player.stop,
         );
       } catch (_) {
@@ -515,16 +521,122 @@ final _footer = RegExp(
 
 const _digits = ['공', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
 
+const _smallNumbers = ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
+const _smallUnits = ['', '십', '백', '천'];
+const _largeUnits = ['', '만', '억', '조'];
+
+/// Reads ordinary quantities in Korean; phone numbers keep their digit-by-
+/// digit pronunciation above.
+String _koreanNumber(String raw) {
+  final value = int.tryParse(raw.replaceAll(',', ''));
+  if (value == null) return raw;
+  if (value >= 10000000000000000) return raw;
+  if (value == 0) return '영';
+  var rest = value;
+  var groupIndex = 0;
+  final groups = <String>[];
+  while (rest > 0 && groupIndex < _largeUnits.length) {
+    final group = rest % 10000;
+    if (group > 0) {
+      final buffer = StringBuffer();
+      for (var position = 3; position >= 0; position--) {
+        final digit = group ~/ _pow10(position) % 10;
+        if (digit == 0) continue;
+        if (digit != 1 || position == 0) {
+          buffer.write(_smallNumbers[digit]);
+        }
+        buffer.write(_smallUnits[position]);
+      }
+      if (group == 1 && groupIndex == 1) buffer.clear();
+      groups.insert(0, '$buffer${_largeUnits[groupIndex]}');
+    }
+    rest ~/= 10000;
+    groupIndex++;
+  }
+  return groups.isEmpty ? raw : groups.join();
+}
+
+int _pow10(int exponent) => switch (exponent) {
+  0 => 1,
+  1 => 10,
+  2 => 100,
+  _ => 1000,
+};
+
+String _nativeCounter(int value) {
+  const ones = ['', '한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
+  const tens = {
+    1: '열',
+    2: '스물',
+    3: '서른',
+    4: '마흔',
+    5: '쉰',
+    6: '예순',
+    7: '일흔',
+    8: '여든',
+    9: '아흔',
+  };
+  if (value == 20) return '스무';
+  if (value < 10) return ones[value];
+  final ten = value ~/ 10;
+  final one = value % 10;
+  return '${tens[ten] ?? _koreanNumber('$ten')}${one == 0 ? '' : ones[one]}';
+}
+
+const _spokenEnglish = <String, String>{
+  'Android': '안드로이드',
+  'Amazon': '아마존',
+  'Apple': '애플',
+  'API': '에이피아이',
+  'AI': '에이아이',
+  'ASAP': '에이에스에이피',
+  'AWS': '에이더블유에스',
+  'CEO': '씨이오',
+  'Cloud': '클라우드',
+  'deadline': '데드라인',
+  'email': '이메일',
+  'Excel': '엑셀',
+  'Facebook': '페이스북',
+  'GitHub': '깃허브',
+  'Gmail': '지메일',
+  'Google': '구글',
+  'HTML': '에이치티엠엘',
+  'HTTP': '에이치티티피',
+  'iPhone': '아이폰',
+  'Instagram': '인스타그램',
+  'invoice': '인보이스',
+  'iOS': '아이오에스',
+  'MacBook': '맥북',
+  'Microsoft': '마이크로소프트',
+  'Naver': '네이버',
+  'Notion': '노션',
+  'OK': '오케이',
+  'OTP': '오티피',
+  'Outlook': '아웃룩',
+  'PDF': '피디에프',
+  'payment': '페이먼트',
+  'PR': '피알',
+  'release': '릴리스',
+  'security': '시큐리티',
+  'Slack': '슬랙',
+  'SMS': '에스엠에스',
+  'URL': '유알엘',
+  'USB': '유에스비',
+  'update': '업데이트',
+  'YouTube': '유튜브',
+};
+
+final _spokenEnglishPattern = RegExp(
+  '\\b(?:${(_spokenEnglish.keys.toList()..sort((a, b) => b.length.compareTo(a.length))).map(RegExp.escape).join('|')})\\b',
+  caseSensitive: false,
+);
+
 /// [text] as the phone's voice should hear it: links, symbols and emoji
 /// that it would spell out or name are dropped or put into words. An address
 /// can't be followed by ear: the user's own ([own], lower case) is "건우님" when
 /// [name] is known and 님 follows it, else "내 메일 주소"; the "<address>" after
 /// a name in a header is dropped, any other is "이메일 주소".
-String speakable(
-  String text, {
-  Set<String> own = const {},
-  String name = '',
-}) {
+String speakable(String text, {Set<String> own = const {}, String name = ''}) {
   String digits(String n) =>
       [for (final c in n.split('')) _digits[int.parse(c)]].join();
   return text
@@ -561,11 +673,29 @@ String speakable(
       .replaceAll(RegExp(r'\s*<[^<>\s]+@[^<>\s]+>'), '')
       .replaceAll(RegExp(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'), '이메일 주소')
       .replaceAllMapped(
+        _spokenEnglishPattern,
+        (m) => _spokenEnglish.entries
+            .firstWhere(
+              (e) => e.key.trim().toLowerCase() == m[0]!.toLowerCase(),
+            )
+            .value,
+      )
+      .replaceAllMapped(
         RegExp(r'(?<!\d)(20\d\d)[.\-/](\d{1,2})[.\-/](\d{1,2})\.?(?!\d)'),
         (m) => '${m[1]}년 ${int.parse(m[2]!)}월 ${int.parse(m[3]!)}일',
       )
-      // Before times, which would turn 10:00~12:00 into 10시~12시.
-      .replaceAllMapped(RegExp(r'(\d)\s*~\s*(\d)'), (m) => '${m[1]}에서 ${m[2]}')
+      // Before times, which would turn 10:00~12:00 into 10시~12시. A time
+      // range first: the count range below skips digits next to a colon.
+      .replaceAllMapped(
+        RegExp(r'(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})'),
+        (m) => '${m[1]}에서 ${m[2]}',
+      )
+      .replaceAllMapped(
+        RegExp(r'(?<![\d:])(\d{1,3})\s*~\s*(\d{1,3})(일|명|개|마리|잔|살)?(?![\d:])'),
+        (m) =>
+            '${_koreanNumber(m[1]!)}${m[3] ?? ''}에서 '
+            '${_koreanNumber(m[2]!)}${m[3] ?? ''}',
+      )
       .replaceAllMapped(
         RegExp(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])'),
         (m) =>
@@ -574,6 +704,24 @@ String speakable(
       .replaceAllMapped(RegExp(r'₩\s?([\d,]+)'), (m) => '${m[1]}원')
       .replaceAllMapped(RegExp(r'\$\s?([\d,.]+)'), (m) => '${m[1]}달러')
       .replaceAllMapped(RegExp(r'€\s?([\d,.]+)'), (m) => '${m[1]}유로')
+      .replaceAllMapped(
+        RegExp(r'(?<!\d)(\d[\d,]*)-(\d[\d,]*)(원|달러|유로)'),
+        (m) => '${_koreanNumber(m[1]!)}에서 ${_koreanNumber(m[2]!)}${m[3]}',
+      )
+      .replaceAllMapped(
+        RegExp(r'(?<!\d)(\d{4})-(\d{4})년대'),
+        (m) => '${_koreanNumber(m[1]!)}년에서 ${_koreanNumber(m[2]!)}년대',
+      )
+      .replaceAllMapped(
+        RegExp(r'(?<![\d,])(\d{1,2})(명|개|마리|잔|살|번)'),
+        (m) => '${_nativeCounter(int.parse(m[1]!))}${m[2]}',
+      )
+      .replaceAllMapped(
+        RegExp(
+          r'(?<![\d,])(\d[\d,]*)(원|달러|유로|%|퍼센트|명|개|건|회|층|번|일|주|개월|년|월|시|분)',
+        ),
+        (m) => '${_koreanNumber(m[1]!)}${m[2] == '%' ? '퍼센트' : m[2]}',
+      )
       // Emoji (with their joiners and variation selectors), drawn lines,
       // bullets and boxes the voice would name one by one.
       .replaceAll(

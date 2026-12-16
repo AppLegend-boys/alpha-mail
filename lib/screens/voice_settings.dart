@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'dart:io';
 
+import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/read_model.dart';
 import '../voice/speech.dart';
@@ -488,6 +489,130 @@ class DownloadBanner extends StatelessWidget {
               style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// While the summary model isn't on the phone: how far it got, and what
+/// waits for it, so a missing summary or 중요 mark isn't a mystery.
+class SummaryNotice extends StatefulWidget {
+  const SummaryNotice({super.key, this.compact = false});
+
+  /// A short line, for the voice home's greeting.
+  final bool compact;
+
+  /// What the app can't do until the model is here.
+  static const lacks =
+      '받기 전에는 중요 메일 분류, 메일 요약, 답장 초안, "지메일부터 읽어 줘" 같은 '
+      '자유로운 말을 쓸 수 없어요. 메일은 본문 그대로 읽어 드려요.';
+
+  @override
+  State<SummaryNotice> createState() => _SummaryNoticeState();
+}
+
+class _SummaryNoticeState extends State<SummaryNotice> {
+  final _summary = Summarizer.instance;
+
+  /// Null while it is being looked up.
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    _summary.progress.addListener(_moved);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    _summary.progress.removeListener(_moved);
+    super.dispose();
+  }
+
+  /// A finished (or failed) download leaves the progress null.
+  void _moved() {
+    if (_summary.progress.value == null) _check();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _check() async {
+    var on = false;
+    try {
+      on = await _summary.installed;
+    } catch (_) {
+      // Shown as missing; looked up again when the download moves.
+    }
+    if (mounted) setState(() => _on = on);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_on != false) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    final percent = _summary.progress.value;
+    final title = switch (percent) {
+      // Queued until Wi-Fi, or just started.
+      0 => '요약 모델을 Wi-Fi에서 받을 거예요',
+      final p? => '요약 모델 받는 중 $p%',
+      null when _summary.failed => '요약 모델을 받지 못했어요',
+      null => '요약 모델이 아직 없어요',
+    };
+    if (widget.compact) {
+      return Text(
+        '$title · 받기 전엔 분류·요약·답장 초안이 안 돼요',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _summary.failed ? colors.error : colors.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.auto_awesome_outlined,
+                size: 20,
+                color: _summary.failed ? colors.error : colors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              if (percent == null)
+                TextButton(
+                  onPressed: _summary.download,
+                  child: Text(_summary.failed ? '다시 받기' : '받기'),
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 28, right: 8, top: 4),
+            child: Text(
+              SummaryNotice.lacks,
+              style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+            ),
+          ),
         ],
       ),
     );

@@ -87,7 +87,9 @@ void main() {
     final p = replyPrompt(mail, '좋아요', tone: '단정한 말투');
     expect(p, contains('단정한 말투'));
     expect(p, contains('좋아요'));
-    expect(p, contains('서명이나 보내는 사람의 이름은 쓰지 마세요.'));
+    expect(p, contains('서명은 쓰지 마세요.'));
+    expect(p, contains('"~라고 보내"'));
+    expect(p, contains('사용자: "했다고 보내"'));
     expect(p, isNot(contains('숫자, 이름')));
     expect(p, contains('사용자: "내일 보낼게요"'));
     expect(p, contains('[시간] 몇 시까지라고 할까요?'));
@@ -222,25 +224,41 @@ void main() {
     }
   });
 
+  test('a reply starts with who is writing, when the name is known', () {
+    expect(replyGreeting(const AppSettings()), '안녕하세요.');
+    expect(replyGreeting(const AppSettings(fullName: '박건우')), '안녕하세요. 박건우입니다.');
+    expect(
+      replyGreeting(const AppSettings(fullName: '박건우', affiliation: '경영지원팀')),
+      '안녕하세요. 경영지원팀 박건우입니다.',
+    );
+    final p = replyPrompt(
+      Mail('a', 's', 'b', '짧음', ''),
+      '좋아요',
+      greeting: '안녕하세요. 경영지원팀 박건우입니다.',
+    );
+    expect(p, contains('첫 줄은 "안녕하세요. 경영지원팀 박건우입니다." 그대로'));
+    expect(p, contains('안녕하세요. 경영지원팀 박건우입니다.\n보내 주신 메일'));
+  });
+
   test('replyPrompt ends the examples with the chosen closing', () {
     final mail = Mail('a', 's', 'b', '짧음', '');
     final wish = replyPrompt(mail, '좋아요', tone: 't', closing: '좋은 하루 보내세요.');
-    expect(wish, contains('마무리 인사는 "좋은 하루 보내세요."'));
-    expect(wish, contains('보내 드리겠습니다. 좋은 하루 보내세요.\n==='));
-    expect(wish, contains('잘 확인했습니다. 좋은 하루 보내세요.\n'));
+    expect(wish, contains('마지막 줄은 "좋은 하루 보내세요."'));
+    expect(wish, contains('보내 드리겠습니다.\n좋은 하루 보내세요.\n==='));
+    expect(wish, contains('잘 확인했습니다.\n좋은 하루 보내세요.\n'));
     expect(wish, isNot(contains('감사합니다.')));
     final none = replyPrompt(mail, '좋아요', tone: 't', closing: '');
     expect(none, contains('마무리 인사 줄은 쓰지 마세요.'));
-    expect(none, isNot(contains('마무리 인사는')));
+    expect(none, isNot(contains('마지막 줄은')));
     expect(none, isNot(contains('마무리 인사로 끝나는')));
     expect(none, isNot(contains('감사합니다.')));
     expect(none, contains('보내 드리겠습니다.\n==='));
     expect(none, contains('잘 확인했습니다.\n'));
     final plain = replyPrompt(mail, '좋아요', tone: 't');
-    expect(plain, contains('보내 드리겠습니다. 감사합니다.\n==='));
+    expect(plain, contains('보내 드리겠습니다.\n감사합니다.\n==='));
   });
 
-  test('replyPrompt never has a name', () {
+  test('replyPrompt has no name but the greeting\'s, and no signature', () {
     final mail = Mail('a', 's', 'b', '짧음', '');
     final p = replyPrompt(
       mail,
@@ -251,7 +269,7 @@ void main() {
     for (final q in [p, replyPrompt(mail, '좋아요', tone: 't', closing: '')]) {
       expect(q, isNot(contains('박건우')));
       expect(q, isNot(contains('드림')));
-      expect(q, contains('서명이나 보내는 사람의 이름은 쓰지 마세요.'));
+      expect(q, contains('서명은 쓰지 마세요.'));
     }
   });
 
