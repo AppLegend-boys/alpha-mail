@@ -8,9 +8,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../bluetooth.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../mail/summary.dart';
 import '../mail/mail_inbox.dart';
 import '../mail/profile.dart';
-import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
 import '../voice/commands.dart';
@@ -24,6 +24,7 @@ import 'mail_view.dart';
 import 'onboarding.dart';
 import 'settings.dart';
 import 'voice_home.dart';
+import 'ai_models.dart';
 import 'voice_settings.dart';
 
 /// Voice home: a tile per account's unread count, the mic dock, and the
@@ -111,16 +112,28 @@ class _HomeScreenState extends State<HomeScreen> {
     // Desktop starts with mail only: no recogniser, no model downloads.
     if (!isDesktop) _init();
     _loadMail();
-    AppSettings.load().then((settings) {
+    AppSettings.load().then((settings) async {
       if (!mounted) return;
       setState(() => _settings = settings);
       _syncOwnAddresses();
       Reader.instance.voice.value = settings.readVoice;
       _inbox.checkEvery(settings.checkMinutes);
+      if (!isDesktop) applyMobileData(settings.mobileData);
       // Only here, once: saves from the onboarding itself don't reopen it.
       // Before _autoRun, so [_open] already holds it back.
-      if (!settings.onboarded) _openOnboarding();
-      if (!isDesktop) Summarizer.instance.fetchOnWifi();
+      // Skipped before its model step, the onboarding never asked.
+      if (!settings.onboarded) {
+        _openOnboarding();
+      } else if (!isDesktop) {
+        // Awaited, so 자동 실행 doesn't talk over the question.
+        await askModelNetwork(
+          context,
+          settings,
+          _saveSettings,
+          summary: Summarizer.instance,
+        );
+        if (!mounted) return;
+      }
       _autoRun();
     });
   }
@@ -148,6 +161,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _saveSettings(AppSettings settings) {
+    if (!isDesktop && settings.mobileData != _settings.mobileData) {
+      applyMobileData(
+        settings.mobileData,
+        reschedule: settings.mobileData == true,
+      );
+    }
     setState(() => _settings = settings);
     settings.save();
     _syncOwnAddresses();
@@ -302,6 +321,22 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Back to home, before a dock tab opens its screen.
   void _goHome() => _content.currentState?.popUntil((route) => route.isFirst);
 
+  Widget _aiModels(
+    List<String> from, {
+    AppSettings? settings,
+    ValueChanged<AppSettings>? onChanged,
+  }) {
+    _downloads.refreshOnPhone();
+    return AiModelsScreen(
+      from: from,
+      speech: _speech,
+      downloads: _downloads,
+      settings: settings ?? _settings,
+      onChanged: onChanged ?? _saveSettings,
+      summary: isDesktop ? null : Summarizer.instance,
+    );
+  }
+
   void _openSettings() {
     _goHome();
     _push(
@@ -312,11 +347,12 @@ class _HomeScreenState extends State<HomeScreen> {
         settings: _settings,
         onChanged: _saveSettings,
         accountsScreen: _providerScreen,
+        aiModelsScreen: (from, settings, onChanged) =>
+            _aiModels(from, settings: settings, onChanged: onChanged),
         voiceScreen: (from) {
           _downloads.refreshOnPhone();
           return VoiceSettingsScreen(
             from: from,
-            speech: _speech,
             downloads: _downloads,
             onVoice: (v) => _saveSettings(_settings.copyWith(readVoice: v)),
           );
@@ -352,6 +388,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Opens a [MailFolder] from a home card, [only] one account's mail when
   /// given.
+  /// After a mail goes out: the sent list over where it was written, so
+  /// back returns there.
+  void _showSent() => _push(section: 'mail', _folderScreen(MailFolder.sent));
+
   void _openFolder(MailFolder folder, {MailAccount? only}) {
     _goHome();
     _push(section: 'mail', _folderScreen(folder, only: only));
@@ -362,6 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
     List<String>? from,
     MailAccount? only,
   }) => MailFolderScreen(
+    onSent: _showSent,
     from: from ?? [homeLabel],
     folder: folder,
     accounts: _inbox.accounts,
@@ -378,6 +419,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _push(
       section: 'compose',
       ComposeScreen(
+        onSent: _showSent,
         from: [homeLabel],
         accounts: _inbox.accounts,
         speech: _speech,
@@ -403,10 +445,11 @@ class _HomeScreenState extends State<HomeScreen> {
       final heard = _speech.heard.trim();
       _judged = heard; // This runs on every update; ask once per sentence.
       _judging = true;
-      judgeSaid(heard, reading: false).then((a) {
+      judgeSaid(heard, reading: false).then((intent) {
         _judging = false;
+        final a = intent?.action;
         if (!mounted || !_speech.listening || _opening) return;
-        if (a == IntentAction.read) {
+        if (a == IntentAction.read || a == IntentAction.repeat) {
           _openBriefing();
         } else if (a == IntentAction.later || a == IntentAction.stop) {
           _opening = true;
@@ -465,15 +508,40 @@ class _HomeScreenState extends State<HomeScreen> {
   String get _question => '${_inbox.recentLine}. 읽어드릴까요?';
 
   /// Reads [mails] on the mail screen, then the next unread ones.
-  Future<void> _brief(List<Mail> mails, {bool leaveOnStop = false}) => _push(
+  Future<void> _brief(
+    List<Mail> mails, {
+    bool leaveOnStop = false,
+    int? limit,
+    ValueChanged<VoiceIntent>? onSearch,
+    ValueChanged<Mail>? onLeave,
+    VoidCallback? onEnd,
+  }) => _push(
     BriefingScreen(
+      onSent: _showSent,
       from: [homeLabel],
       mails: mails,
       onRead: _inbox.markRead,
       speech: _speech,
       settings: _settings,
       onMore: _inbox.accounts.isEmpty ? null : _inbox.more,
+      limit: limit,
       leaveOnStop: leaveOnStop,
+      onSearch: onSearch,
+      onLeave: onLeave,
+      onEnd: onEnd,
+    ),
+  );
+
+  /// "답장해 줘" on the voice home: the reply to [mail], taking it by voice.
+  Future<void> _replyByVoice(Mail mail) => _push(
+    ComposeScreen(
+      onSent: _showSent,
+      mail: mail,
+      from: [homeLabel],
+      speech: _speech,
+      byVoice: true,
+      settings: _settings,
+      signature: signatureOf(_settings),
     ),
   );
 
@@ -877,7 +945,8 @@ class _HomeScreenState extends State<HomeScreen> {
             DownloadBanner(_downloads),
             const SizedBox(height: 20),
           ],
-          if (!isDesktop) const SummaryNotice(),
+          if (!isDesktop)
+            SummaryNotice(onOpen: () => _push(_aiModels([homeLabel]))),
           // 01 voice home ⇄ 02 listening share this screen.
           if (_speech.listening || _asking) ...[
             _Bubble(_question, hint: '"어, 해줘" 또는 "나중에"'),
@@ -1044,7 +1113,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           : onMic,
                       onOpenMail: _openMail,
                       onCompose: _openCompose,
-                      onBrief: (mails) => _brief(mails, leaveOnStop: true),
+                      onReply: _replyByVoice,
+                      onBrief: (mails, {limit, onSearch, onLeave, onEnd}) =>
+                          _brief(
+                            mails,
+                            leaveOnStop: true,
+                            limit: limit,
+                            onSearch: onSearch,
+                            onLeave: onLeave,
+                            onEnd: onEnd,
+                          ),
                       onSaveSettings: _saveSettings,
                       onSettings: _openSettings,
                       onConnect: _openConnect,

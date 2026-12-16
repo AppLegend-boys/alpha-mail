@@ -29,7 +29,8 @@ void main() {
   });
 
   test('cleanForSummary drops long numbers and unsubscribe lines only', () {
-    const body = '주문번호: 20261214-883201\n'
+    const body =
+        '주문번호: 20261214-883201\n'
         '문의 010-1234-5678 로 연락 주세요.\n'
         '계좌 국민은행 000000-00-000000 입니다.\n'
         '결제 금액은 1,280,000원이고 마감은 2026-12-22 입니다.\n'
@@ -49,7 +50,8 @@ void main() {
   });
 
   test('cleanForSummary drops seconds and commit hashes', () {
-    const body = 'Finished: 2026-12-11 05:06:44 UTC\n'
+    const body =
+        'Finished: 2026-12-11 05:06:44 UTC\n'
         'Run failed: CI - main (02574e7)\n'
         '회의는 14:30에 시작합니다. 커밋 f250ae7b3c1d 확인.';
     final out = cleanForSummary(body);

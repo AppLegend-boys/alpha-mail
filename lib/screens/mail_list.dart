@@ -90,7 +90,11 @@ class MailFolderScreen extends StatefulWidget {
     this.onOpenAll,
     this.speech,
     this.settings,
+    this.onSent,
   });
+
+  /// After a reply from a mail opened here goes out.
+  final VoidCallback? onSent;
 
   /// The recogniser, for replying and writing by voice; null hides the mic.
   final Recognizer? speech;
@@ -369,6 +373,7 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
                             autoRead: false,
                             speech: widget.speech,
                             settings: widget.settings,
+                            onSent: widget.onSent,
                           ),
                         ),
                       ),

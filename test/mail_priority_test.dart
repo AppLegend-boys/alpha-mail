@@ -61,13 +61,13 @@ void main() {
     ];
     inbox.notifyListeners();
     expect(inbox.recentCount, 3);
-    expect(inbox.recentLine, '최근 안 읽은 메일 3건 중 중요한 메일 2건이 있어요');
+    expect(inbox.recentLine, '최근 중요 메일 2건이 있어요');
   });
 
   test('lineFor: 넘겨 준 메일만 세고, mailKey는 계정·UID로 같은 메일을 가림', () {
     final inbox = MailInbox()..accounts = [account];
     final next = [mail('i1', flagged: true), mail('n1')];
-    expect(inbox.lineFor(next), '최근 안 읽은 메일 2건 중 중요한 메일 1건이 있어요');
+    expect(inbox.lineFor(next), '최근 중요 메일 1건이 있어요');
     expect(inbox.lineFor([mail('n1')]), '최근 안 읽은 메일 1건이 있어요');
     Mail withUid(int uid) =>
         Mail('보낸이', 's', '', '', '', account: account, uid: uid);

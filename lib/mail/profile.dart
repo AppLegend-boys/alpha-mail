@@ -94,9 +94,27 @@ String recipientForSpeech(String address, {Mail? answering}) {
           m.address.toLowerCase() == address.toLowerCase()
       ? m.from.trim()
       : '';
-  return n.isNotEmpty && !n.contains('@')
-      ? n
-      : address.replaceFirst('@', ' 골뱅이 ');
+  if (n.isNotEmpty && !n.contains('@')) return n;
+  // A long generated ID (reply+AO2YXB…@reply.github.com) means nothing
+  // read aloud; the place it goes does.
+  final at = address.indexOf('@');
+  if (at > 20) return '${address.substring(at + 1)} 주소';
+  return address.replaceFirst('@', ' 골뱅이 ');
+}
+
+/// Said before a spoken reply when it goes somewhere other than the
+/// sender (a Reply-To, like GitHub's, which posts it on the issue); '' when
+/// it goes to the sender.
+String replyElsewhereWarning(String address, Mail? answering) {
+  final m = answering;
+  if (m == null ||
+      m.senderAddress.isEmpty ||
+      address.toLowerCase() == m.senderAddress.toLowerCase()) {
+    return '';
+  }
+  final who = m.from.trim().isEmpty ? '보낸 사람이' : '${m.from.trim()} 님이';
+  return '주의하세요. 이 답장은 $who 아니라 '
+      '${recipientForSpeech(address)}로 가요. ';
 }
 
 /// The user's signature from [s]; '' without a name.

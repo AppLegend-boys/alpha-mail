@@ -149,6 +149,37 @@ void main() {
     });
   });
 
+  test('GitHub 같은 다른 답장 주소는 경고하고, 긴 ID 대신 어디로 가는지만 말함', () {
+    const github = Mail(
+      '노신용',
+      '[App-Legend/POPOL-ing] Issue #223',
+      '',
+      '',
+      '',
+      address: 'reply+AO2YXB7KJBVIOCIW72DMHWLLRTMBXEVBNHHQ@reply.github.com',
+      senderAddress: 'notifications@github.com',
+    );
+    expect(
+      recipientForSpeech(github.address, answering: github),
+      'reply.github.com 주소',
+    );
+    expect(
+      replyElsewhereWarning(github.address, github),
+      '주의하세요. 이 답장은 노신용 님이 아니라 reply.github.com 주소로 가요. ',
+    );
+    const direct = Mail(
+      '노신용',
+      '안녕',
+      '',
+      '',
+      '',
+      address: 'shtlsdyd@naver.com',
+      senderAddress: 'shtlsdyd@naver.com',
+    );
+    expect(replyElsewhereWarning(direct.address, direct), '');
+    expect(replyElsewhereWarning('a@b.com', null), '');
+  });
+
   test('recipientForSpeech survives speakable', () {
     final spoken = speakable(recipientForSpeech('minji@naver.com'));
     expect(spoken, contains('minji'));

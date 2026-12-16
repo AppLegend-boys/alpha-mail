@@ -26,7 +26,7 @@ flutter build apk --split-per-abi   # → build/app/outputs/flutter-apk/
   - `model_downloads.dart`: `ModelDownloads`, 음성인식·읽기 모델 다운로드·진행률·이어받기(한 번에 하나)
   - `read_model.dart`: `ReadModel`(Supertonic 3 fp32 파일·고정 revision), 음성·읽기 모델 공통 `DownloadModel`, 목소리 이름 `readVoices`
   - `tts.dart`: `Reader`, Supertonic 3 낭독(sherpa-onnx, isolate) + `audioplayers` 재생, 문장 나누기·글 다듬기
-- `screens/`: 화면 하나당 파일 하나 — `home`(음성 홈, 위 상태 클래스들을 묶음), `voice_settings`(음성 설정·다운로드 배너), `mail_list`(메일 메뉴·메일함), `mail_view`(메일 내용·요약), `compose`(답장·작성·말로 보내기), `connect`(메일 연동), `settings`(설정 메뉴·자동 실행·알림 설정), `help`(도움말·오류 코드 표 `problems`, `showProblem`·`ProblemText`. 새 오류 문구는 한 줄로 쓰고 끝에 `(X-00)` 코드를 붙인 뒤 설명은 여기에)
+- `screens/`: 화면 하나당 파일 하나 — `home`(음성 홈, 위 상태 클래스들을 묶음), `ai_models`(AI 모델: 음성인식·읽기·요약 모델 받기·삭제, 모바일 데이터 스위치), `voice_settings`(읽는 목소리 고르기·다운로드 배너·`askModelNetwork`), `mail_list`(메일 메뉴·메일함), `mail_view`(메일 내용·요약), `compose`(답장·작성·말로 보내기), `connect`(메일 연동), `settings`(설정 메뉴·자동 실행·알림 설정), `help`(도움말·오류 코드 표 `problems`, `showProblem`·`ProblemText`. 새 오류 문구는 한 줄로 쓰고 끝에 `(X-00)` 코드를 붙인 뒤 설명은 여기에)
 
 ## 꼭 지킬 것
 - 폰 앱만. 데스크탑은 2026-10-15에 제외함. `isDesktop`·macOS 코드가 남아 있지만 새 기능은 넣지 않음.

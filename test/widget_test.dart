@@ -62,6 +62,14 @@ void main() {
     expect(AppSettings.fromJson({}).readVoice, 0);
   });
 
+  test('mobileData는 저장·불러오기, 예전 파일에는 null', () {
+    expect(AppSettings.fromJson({}).mobileData, isNull);
+    final on = const AppSettings().copyWith(mobileData: true);
+    expect(AppSettings.fromJson(on.toJson()).mobileData, isTrue);
+    final off = const AppSettings().copyWith(mobileData: false);
+    expect(AppSettings.fromJson(off.toJson()).mobileData, isFalse);
+  });
+
   test('speechSentences cuts at sentence ends and drops empty ones', () {
     expect(speechSentences('안녕하세요. 회의는 3시예요!\n\n내일 봬요?'), [
       '안녕하세요.',
@@ -167,10 +175,7 @@ void main() {
       '회의는 이천이십육년 십일월 십일일 십사시 삼십분, 문의 공일공, 일이삼사, 오육칠팔',
     );
     expect(speakable('hong@naver.com 으로 회신 😀👍🏻'), '이메일 주소 으로 회신 ');
-    expect(
-      speakable('₩10,000 / \$5 / 3~5일 ㅋㅋㅋ!!!'),
-      '만원 / 오달러 / 삼일에서 오일 !',
-    );
+    expect(speakable('₩10,000 / \$5 / 3~5일 ㅋㅋㅋ!!!'), '만원 / 오달러 / 삼일에서 오일 !');
     expect(speakable('=====\n★ 공지 ★\nhttps://a.com/x'), ' \n 공지 \n링크');
     expect(speakable('9:00 출발'), '구시 출발');
   });
@@ -296,6 +301,7 @@ void main() {
     expect(pillText(VoiceStep.asking).$1, '물어보는 중');
     expect(pillText(VoiceStep.listening).$1, '듣고 있어요');
     expect(pillText(VoiceStep.listening, again: true).$1, '다시 듣고 있어요');
+    expect(pillText(VoiceStep.asking, searching: true).$1, '메일 찾는 중');
     expect(
       pillText(VoiceStep.listening, again: true, checking: true).$1,
       '확인하고 있어요',

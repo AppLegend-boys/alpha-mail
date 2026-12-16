@@ -39,8 +39,11 @@ enum VoiceStep {
   bool again = false,
   bool checking = false,
   bool gemma = true,
+  bool searching = false,
 }) => paused
     ? ('멈췄어요', '눌러서 이어 듣기')
+    : searching
+    ? ('메일 찾는 중', '잠시만 기다려 주세요')
     : switch (step) {
         VoiceStep.asking => ('물어보는 중', '잠시 들어 주세요'),
         VoiceStep.listening when checking => ('확인하고 있어요', '잠시만요'),
@@ -71,6 +74,7 @@ class VoiceHome extends StatefulWidget {
     required this.onOpenMail,
     required this.onCompose,
     required this.onBrief,
+    required this.onReply,
     required this.onSaveSettings,
     required this.onSettings,
     required this.onConnect,
@@ -95,8 +99,19 @@ class VoiceHome extends StatefulWidget {
   final VoidCallback onCompose;
 
   /// Reads [mails] one by one on the mail screen, as touch mode does, then
-  /// the next unread ones.
-  final Future<void> Function(List<Mail> mails) onBrief;
+  /// the next unread ones, stopping after [limit] if given. A search said
+  /// while reading leaves that screen and goes to [onSearch].
+  final Future<void> Function(
+    List<Mail> mails, {
+    int? limit,
+    ValueChanged<VoiceIntent>? onSearch,
+    ValueChanged<Mail>? onLeave,
+    VoidCallback? onEnd,
+  })
+  onBrief;
+
+  /// Opens the reply to a mail, starting with dictating it.
+  final Future<void> Function(Mail mail) onReply;
   final ValueChanged<AppSettings> onSaveSettings;
   final VoidCallback onSettings;
   final VoidCallback onConnect;
@@ -140,6 +155,9 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   /// Waiting on Gemma's reading of what was said.
   bool _thinking = false;
+
+  /// A search is out to the mail servers: the pill spins a ring.
+  bool _searching = false;
 
   /// Bumped when the conversation ends, so Gemma's answer about an earlier
   /// one is dropped. Not [_run]: that moves on with every mail read.
@@ -360,6 +378,7 @@ class _VoiceHomeState extends State<VoiceHome> {
           ...unread,
           ..._all.where((m) => !unread.contains(m)),
         ].take(_listMax).toList();
+    final clock = Stopwatch()..start();
     try {
       intent = parseIntent(
         await Summarizer.instance.complete(
@@ -370,14 +389,18 @@ class _VoiceHomeState extends State<VoiceHome> {
             unread: found?.length ?? unread.length,
             reading: false,
             now: DateTime.now(),
-            senders: {
-              for (final m in listed) m.from.replaceAll(RegExp(r'에게$'), ''),
-            }.toList(),
           ),
         ),
       );
+      // What it made of the sentence and how long that took; no words of
+      // it, which may be a reply being dictated.
+      debugPrint(
+        'intent: ${intent?.action.name} mails=${intent?.mails} '
+        'count=${intent?.count} read=${intent?.read} '
+        '${clock.elapsedMilliseconds}ms',
+      );
     } catch (e) {
-      debugPrint('Gemma could not judge "$said": $e');
+      debugPrint('Gemma could not judge a sentence: $e');
     }
     if (!mounted || talk != _talk || thought != _thought) return;
     setState(() => _thinking = false);
@@ -385,21 +408,43 @@ class _VoiceHomeState extends State<VoiceHome> {
     switch (intent?.action) {
       case IntentAction.later:
         _quit();
-      case IntentAction.read:
+      // "전체 다 읽어 줘" before any reading is just "읽어 줘".
+      case IntentAction.read || IntentAction.repeat || IntentAction.whole:
         // After a search, "읽어 줘" reads what it found.
         _found = null;
-        _startReading(switch (intent!.mails) {
+        if (intent!.important) {
+          _readImportant(intent.count);
+          return;
+        }
+        final picked = switch (intent.mails) {
           final picked? => pickMails(listed, picked),
           null => found,
-        });
+        };
+        _readMails(
+          picked,
+          intent.count,
+          announce: intent.mails != null || intent.count != null,
+        );
+      case IntentAction.howMany:
+        _howMany();
+      case IntentAction.reply:
+        _replyTo(found?.firstOrNull ?? _lastRead);
+      case IntentAction.delete:
+        _answer('지울 메일은 읽는 중에 말씀해 주세요. 읽어 드릴까요?');
+      case IntentAction.slower || IntentAction.faster:
+        _answer(
+          '${Reader.changeSpeed(faster: intent!.action == IntentAction.faster)} '
+          '읽어 드릴까요?',
+        );
       case IntentAction.stop:
         _quit();
       case IntentAction.search:
         final q = intent!.query;
-        q == null ? _askWhat() : _search(q);
+        q == null
+            ? _askWhat()
+            : _search(q, read: intent.read, count: intent.count);
       // Reading-only answers (다음·이전·답장) mean nothing before reading.
-      case IntentAction.reply ||
-          IntentAction.next ||
+      case IntentAction.next ||
           IntentAction.previous ||
           IntentAction.none ||
           null:
@@ -423,19 +468,31 @@ class _VoiceHomeState extends State<VoiceHome> {
   }
 
   /// Looks for the mail [q] describes on every account, says what it found
-  /// and asks whether to read it.
-  Future<void> _search(MailQuery q) async {
+  /// and asks whether to read it; with [read], reads the newest [count] (or
+  /// all) of it straight away.
+  Future<void> _search(MailQuery q, {bool read = false, int? count}) async {
     final run = ++_run;
     _reader.stop();
     await _stopMic();
-    final searching = widget.inbox.search(q);
+    setState(() => _searching = true);
+    final searching = widget.inbox
+        .search(q)
+        .whenComplete(
+          () => mounted ? setState(() => _searching = false) : null,
+        );
+    final start = '${q.describe()}을 찾아볼게요.';
     setState(() {
       _step = VoiceStep.asking;
-      _say('찾는 중이에요.');
+      _say(start);
     });
-    await _reader.speak('찾는 중이에요.');
+    await _reader.speak(start);
     final r = await searching;
     if (!mounted || run != _run) return;
+    if (read && r.mails.isNotEmpty) {
+      _found = null;
+      if (r.failed.isNotEmpty) showProblem(context, '메일을 찾지 못했어요. (S-01)');
+      return _readMails(r.mails, count, announce: true);
+    }
     final text = searchReply(r, q);
     _found = r.mails.isEmpty ? null : r.mails;
     setState(() => _say(text));
@@ -450,11 +507,7 @@ class _VoiceHomeState extends State<VoiceHome> {
   Future<void> _missed({required bool heard}) async {
     final run = ++_run;
     final again = ++_misses < 2;
-    final reply = !again
-        ? '아래 버튼으로 골라 주세요.'
-        : _gemma
-        ? '“중요한 메일만 읽어 줘”, “지난달 김민지 메일 찾아 줘”처럼 말씀해 주세요.'
-        : '요약 모델을 받기 전이라 “어, 해줘” 또는 “나중에”만 알아들어요.';
+    final reply = again ? '다시 말씀해 주세요.' : '아래 버튼으로 골라 주세요.';
     setState(() {
       _step = again ? VoiceStep.asking : VoiceStep.waiting;
       if (!heard) _say('잘 들리지 않았어요', mine: true, miss: true);
@@ -472,12 +525,37 @@ class _VoiceHomeState extends State<VoiceHome> {
     _reader.speak('알겠어요. 필요하면 다시 불러 주세요.');
   }
 
+  Future<void> _startReading() => _readMails(null, null, announce: false);
+
   /// Reads the unread mail, or the ones Gemma [picked], on the mail screen
-  /// as touch mode does; back here once it's closed.
-  Future<void> _startReading([List<Mail>? picked]) async {
+  /// as touch mode does; back here once it's closed. [count] reads only that
+  /// many, and none after them; [announce] says first what was understood:
+  /// "최근 3건만 읽어드릴게요".
+  Future<void> _readMails(
+    List<Mail>? picked,
+    int? count, {
+    required bool announce,
+    String? what,
+  }) async {
     if (_all.isEmpty) _all = widget.inbox.toRead;
     final mails = picked ?? widget.inbox.toRead;
     if (mails.isEmpty) return _nothing();
+    // Picked mails are all there is: no reading on into the other unread.
+    // shortcut: unpicked, more may come past the fetched page; says the
+    // asked count.
+    final n = picked == null
+        ? count ?? mails.length
+        : math.min(count ?? mails.length, mails.length);
+    // Names the sender when it's one, so a wrong pick is heard at once.
+    final senders = {for (final m in mails.take(n)) m.from};
+    final who = what ?? (senders.length == 1 ? '${senders.first} 메일 ' : '');
+    final text = !announce
+        ? null
+        : picked == null
+        ? '최근 $n건만 읽어드릴게요.'
+        : count != null
+        ? '$who$n건만 읽어드릴게요.'
+        : '$who$n건 읽어드릴게요.';
     final run = ++_run;
     _misses = 0;
     // Not idle while the mail screen covers this one: a new autoAsks would
@@ -486,9 +564,91 @@ class _VoiceHomeState extends State<VoiceHome> {
     _reader.stop();
     await _stopMic();
     if (!mounted || run != _run) return;
-    await widget.onBrief(mails);
+    if (text != null) {
+      setState(() => _say(text));
+      await _reader.speak(text);
+      if (!mounted || run != _run) return;
+    }
+    var ended = false;
+    await widget.onBrief(
+      mails,
+      limit: picked == null ? count : n,
+      onSearch: (i) => i.important
+          ? _readImportant(i.count)
+          : _search(i.query!, read: i.read, count: i.count),
+      onLeave: (mail) => _lastRead = mail,
+      onEnd: () => ended = true,
+    );
+    if (!mounted || run != _run) return;
+    // Read to the end: the talk goes on ("답장해 줘", "다른 메일도 찾아 줘").
+    if (ended) {
+      setState(() {
+        _misses = 0;
+        _step = VoiceStep.asking;
+      });
+      return _answer('다음엔 어떻게 할까요? 답장이나 다른 메일 찾기도 돼요.');
+    }
+    _reset();
+  }
+
+  /// The mail on screen when reading last ended, for "답장해 줘" after.
+  Mail? _lastRead;
+
+  /// "답장해 줘": to the newest mail just found, else the one just read;
+  /// says whose first, so a wrong one is heard.
+  Future<void> _replyTo(Mail? mail) async {
+    if (mail == null || !canReply(mail)) {
+      return _answer('어떤 메일에 답장할까요? 먼저 메일을 읽어 드릴게요. 읽어 드릴까요?');
+    }
+    final run = ++_run;
+    final text = '${mail.from}에게 답장할게요.';
+    setState(() {
+      _step = VoiceStep.reading; // covered by the reply screen
+      _say(text);
+    });
+    await _stopMic();
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    await widget.onReply(mail);
     if (!mounted || run != _run) return;
     _reset();
+  }
+
+  /// "중요한 거 읽어 줘": the important mail, read or not, newest first.
+  Future<void> _readImportant(int? count) async {
+    final run = ++_run;
+    _found = null;
+    _reader.stop();
+    await _stopMic();
+    setState(() {
+      _step = VoiceStep.asking;
+      _searching = true;
+      _say('중요 메일을 찾아볼게요.');
+    });
+    final finding = widget.inbox.important();
+    await _reader.speak('중요 메일을 찾아볼게요.');
+    final mails = await finding;
+    if (!mounted) return;
+    setState(() => _searching = false);
+    if (run != _run) return;
+    if (mails.isEmpty) return _answer('최근 메일 중에 중요 메일이 없어요.');
+    return _readMails(mails, count, announce: true, what: '중요 메일 ');
+  }
+
+  /// "몇 개야?": says how many unread there are and asks again.
+  Future<void> _howMany() {
+    final n = widget.unread;
+    return _answer(n == 0 ? '안 읽은 메일이 없어요.' : '안 읽은 메일이 $n통이에요. 읽어 드릴까요?');
+  }
+
+  /// Says [text] and listens again.
+  Future<void> _answer(String text) async {
+    final run = ++_run;
+    setState(() => _say(text));
+    await _stopMic();
+    await _reader.speak(text);
+    if (!mounted || run != _run) return;
+    _listen(run);
   }
 
   /// Nothing matched what was asked: says so and listens again.
@@ -581,12 +741,10 @@ class _VoiceHomeState extends State<VoiceHome> {
         ? ('메일을\n불러오는 중이에요', '잠시만 기다려 주세요')
         : widget.unread == 0
         ? ('새 메일이\n없어요', '읽을 메일을 모두 확인했어요')
-        : (
-            inbox.recentImportant > 0
-                ? '최근 안 읽은 메일 ${inbox.recentCount}건 중\n중요한 메일 ${inbox.recentImportant}건이 있어요'
-                : '최근 안 읽은 메일\n${inbox.recentCount}건이 있어요',
-            inbox.highlights ?? '',
-          );
+        : inbox.recentImportant > 0
+        // Only this, so the mic below doesn't cover it.
+        ? ('최근 중요 메일\n${inbox.recentImportant}건이 있어요', '')
+        : ('최근 안 읽은 메일\n${inbox.recentCount}건이 있어요', inbox.highlights ?? '');
 
     final (pillTitle, pillHint) = pillText(
       _step,
@@ -594,6 +752,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       again: _misses > 0,
       checking: _s.partial == '…' || _thinking,
       gemma: _gemma,
+      searching: _searching,
     );
     final soft =
         _paused ||
@@ -1045,6 +1204,7 @@ class _VoiceHomeState extends State<VoiceHome> {
                               ? _PillFace(
                                   title: pillTitle,
                                   hint: pillHint,
+                                  loading: _searching,
                                   soft: soft,
                                   moving:
                                       !soft &&
@@ -1111,8 +1271,11 @@ class _PillFace extends StatelessWidget {
     required this.moving,
     required this.fast,
     required this.icon,
+    this.loading = false,
   });
 
+  /// A ring in place of the bars, while waiting on the mail servers.
+  final bool loading;
   final String title;
   final String hint;
   final bool soft;
@@ -1128,11 +1291,20 @@ class _PillFace extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(24, 0, 10, 0),
       child: Row(
         children: [
-          _Bars(
-            moving: moving,
-            fast: fast,
-            color: soft ? colors.primary : colors.inversePrimary,
-          ),
+          if (loading)
+            SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: soft ? colors.primary : colors.inversePrimary,
+              ),
+            )
+          else
+            _Bars(
+              moving: moving,
+              fast: fast,
+              color: soft ? colors.primary : colors.inversePrimary,
+            ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

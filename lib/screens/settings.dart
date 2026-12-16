@@ -32,6 +32,7 @@ class AppSettings {
     this.closing = 'thanks',
     this.signOff = 'deurim',
     this.onboarded = false,
+    this.mobileData,
   });
 
   /// Mails per account in a mail list.
@@ -77,6 +78,9 @@ class AppSettings {
   /// The first-run onboarding was finished or skipped.
   final bool onboarded;
 
+  /// Models may download on mobile data: null until asked, false for Wi-Fi only.
+  final bool? mobileData;
+
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
       autoRun && autoDevice != null && autoRanOn != dayKey(now);
@@ -101,6 +105,7 @@ class AppSettings {
     String? closing,
     String? signOff,
     bool? onboarded,
+    bool? mobileData,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -119,6 +124,7 @@ class AppSettings {
     closing: closing ?? this.closing,
     signOff: signOff ?? this.signOff,
     onboarded: onboarded ?? this.onboarded,
+    mobileData: mobileData ?? this.mobileData,
   );
 
   /// A new 답장 말투; copyWith can't null the note, so everything is copied by hand.
@@ -140,6 +146,7 @@ class AppSettings {
     closing: closing,
     signOff: signOff,
     onboarded: onboarded,
+    mobileData: mobileData,
   );
 
   static Future<File> get _file async =>
@@ -187,6 +194,7 @@ class AppSettings {
       _ => 'deurim',
     },
     onboarded: json['onboarded'] as bool? ?? false,
+    mobileData: json['mobileData'] as bool?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -207,6 +215,7 @@ class AppSettings {
     'closing': closing,
     'signOff': signOff,
     'onboarded': onboarded,
+    'mobileData': mobileData,
   };
 
   Future<void> save() => saveTo(_file);
@@ -240,6 +249,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onChanged,
     required this.accountsScreen,
     required this.voiceScreen,
+    required this.aiModelsScreen,
   });
 
   final List<String> from;
@@ -247,9 +257,18 @@ class SettingsScreen extends StatefulWidget {
   final AppSettings settings;
   final void Function(AppSettings) onChanged;
 
-  /// The account list and 음성 설정 to open, given their breadcrumb.
+  /// The account list, 음성 설정 and AI 모델 to open, given their breadcrumb.
   final Widget Function(List<String> from) accountsScreen;
   final Widget Function(List<String> from) voiceScreen;
+
+  /// Saves through [_SettingsScreenState._set], so this screen's copy keeps
+  /// what AI 모델 changed.
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  aiModelsScreen;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -410,8 +429,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             MenuRow(
+              'AI 모델',
+              '음성인식·읽기·요약 모델 받기와 삭제',
+              icon: Icons.memory_rounded,
+              onTap: () => _open(widget.aiModelsScreen(trail, _settings, _set)),
+            ),
+            MenuRow(
               '음성 설정',
-              '음성 모델, 목소리 변경',
+              '읽는 목소리 변경',
               icon: Icons.record_voice_over_outlined,
               onTap: () => _open(widget.voiceScreen(trail)),
             ),

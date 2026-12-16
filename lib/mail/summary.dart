@@ -5,6 +5,7 @@ import 'package:background_downloader/background_downloader.dart' as bd;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
 
+import '../voice/model_downloads.dart';
 import 'mail.dart';
 
 /// What of [text] the model reads: a short mail whole, and for a long one the
@@ -73,7 +74,7 @@ class Summarizer {
       'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/0cf3bf1bda4b23e529296ca85ea8ba97807e027c/gemma-4-E2B-it.litertlm';
 
   /// The pinned file's size, to tell it from the build main served.
-  static const _bytes = 2588147712;
+  static const bytes = 2588147712;
   static const _file = 'gemma-4-E2B-it.litertlm';
   static const sizeLabel = '2.6GB';
 
@@ -138,7 +139,12 @@ class Summarizer {
     // Leftovers of flutter_gemma's own downloader, used by an early build.
     await downloader.cancelAll(group: 'smart_downloads');
     // Still running from an earlier session, or paused by Android.
-    if (await downloader.taskForId(_task.taskId) != null) progress.value = 0;
+    // The saved record has how far it got and whether it is still queued.
+    if (await downloader.taskForId(_task.taskId) != null) {
+      final record = await downloader.database.recordForId(_task.taskId);
+      progress.value = ((record?.progress ?? 0).clamp(0, 1) * 100).floor();
+      waiting.value = record != null && waitingForNetwork(record.status);
+    }
     final paused = await downloader.database.allRecordsWithStatus(
       bd.TaskStatus.paused,
       group: _group,
@@ -154,7 +160,7 @@ class Summarizer {
     final file = await _path;
     if (await downloader.taskForId(_task.taskId) == null &&
         await file.exists() &&
-        await file.length() != _bytes) {
+        await file.length() != bytes) {
       debugPrint('summary model of another build, deleted');
       await file.delete();
     }
@@ -163,7 +169,12 @@ class Summarizer {
 
   void _onStatus(bd.TaskStatusUpdate update) {
     switch (update.status) {
+      case bd.TaskStatus.enqueued || bd.TaskStatus.waitingToRetry:
+        waiting.value = true;
+      case bd.TaskStatus.running:
+        waiting.value = false;
       case bd.TaskStatus.complete:
+        waiting.value = false;
         failed = false;
         progress.value = null;
       case bd.TaskStatus.failed || bd.TaskStatus.notFound:
@@ -171,9 +182,11 @@ class Summarizer {
           'summary model download failed: '
           '${update.responseStatusCode} ${update.exception?.description}',
         );
+        waiting.value = false;
         failed = true;
         progress.value = null;
       case bd.TaskStatus.canceled:
+        waiting.value = false;
         progress.value = null;
       default:
     }
@@ -186,6 +199,10 @@ class Summarizer {
 
   /// One summary at a time; the model holds a single session.
   Future<void> _lock = Future.value();
+
+  /// No token for this long means a stuck answer: it is cancelled, so the
+  /// lock frees and later commands, summaries and judging still run.
+  static const _stalled = Duration(seconds: 30);
 
   /// The OS downloader writes the file under its name only once complete.
   Future<bool> get installed async {
@@ -206,15 +223,38 @@ class Summarizer {
     await _enqueue(_task);
   }
 
-  /// At launch, without asking: 2.4 GB is too long a wait to put before
-  /// the app, which works without the model meanwhile. Wi-Fi only, so no
-  /// mobile data goes on it; a failed one is tried again next launch.
-  // shortcut: queued for Wi-Fi it shows as 받는 중 0%, and a tap on 받기
-  // can't move it to mobile data; add a "Wi-Fi 기다리는 중" state if asked.
-  Future<void> fetchOnWifi() async {
-    if (await installed || progress.value != null) return;
-    progress.value = 0;
-    await _enqueue(_task.copyWith(requiresWiFi: true));
+  /// Queued but not started: waiting for Wi-Fi ([applyMobileData]) or for
+  /// any working connection.
+  final waiting = ValueNotifier<bool>(false);
+
+  /// Stops a download or removes the model, after any summary running.
+  /// False if the file couldn't be removed.
+  Future<bool> delete() async {
+    await _ready();
+    await bd.FileDownloader().cancelTaskWithId(_task.taskId);
+    // Held, so no summary or judging opens the model while it goes.
+    final prior = _lock;
+    final release = Completer<void>();
+    _lock = release.future;
+    try {
+      await prior;
+      await _dropChat();
+      final model = _model;
+      _model = null;
+      try {
+        await model?.close();
+      } catch (_) {}
+      _done.clear();
+      final file = await _path;
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      return false;
+    } finally {
+      release.complete();
+    }
+    waiting.value = false;
+    progress.value = null;
+    return true;
   }
 
   Future<void> _enqueue(bd.DownloadTask task) async {
@@ -246,8 +286,12 @@ class Summarizer {
         preferredBackend: PreferredBackend.cpu,
       );
     }
+    _model = model;
     return model.createChat(temperature: 0.2, topK: 1);
   }
+
+  /// The loaded model, which holds the file open until closed.
+  InferenceModel? _model;
 
   /// The summary of [mail] so far, growing as the model writes it.
   Stream<String> summarize(Mail mail) async* {
@@ -270,7 +314,9 @@ class Summarizer {
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: _prompt(mail), isUser: true));
       var text = '';
-      await for (final response in chat.generateChatResponseAsync()) {
+      await for (final response in chat.generateChatResponseAsync().timeout(
+        _stalled,
+      )) {
         if (response is TextResponse) {
           text += response.token;
           yield '${summaryLabel(mail)}${text.trim()}';
@@ -278,6 +324,9 @@ class Summarizer {
       }
       finished = true;
       _done[key] = '${summaryLabel(mail)}${text.trim()}';
+    } on TimeoutException {
+      await _dropChat();
+      rethrow;
     } finally {
       // Left the screen mid-summary: stop so the next one isn't kept waiting.
       if (!finished) await chat?.stopGeneration().catchError((_) {});
@@ -301,13 +350,28 @@ class Summarizer {
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
       final text = StringBuffer();
-      await for (final response in chat.generateChatResponseAsync()) {
+      await for (final response in chat.generateChatResponseAsync().timeout(
+        _stalled,
+      )) {
         if (response is TextResponse) text.write(response.token);
       }
       return text.toString().trim();
+    } on TimeoutException {
+      await _dropChat();
+      rethrow;
     } finally {
       release.complete();
     }
+  }
+
+  /// After a stalled answer the session may be wedged: it's closed, and the
+  /// next call opens a fresh one instead of stalling again.
+  Future<void> _dropChat() async {
+    final stuck = _chat;
+    _chat = null;
+    try {
+      await (await stuck)?.close();
+    } catch (_) {}
   }
 
   static String _prompt(Mail mail) {

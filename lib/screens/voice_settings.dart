@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 
-import 'dart:io';
-
 import '../mail/summary.dart';
 import '../voice/model_downloads.dart';
 import '../voice/read_model.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
+import 'settings.dart';
 import 'help.dart';
 
 /// Loads [m], or asks to download it first. The current model stays in use
@@ -123,7 +122,8 @@ Future<bool> confirmDelete(
     ) ==
     true;
 
-/// 음성 설정: pick, download or delete a speech model.
+/// 음성 설정: the read voice to use, with a sample of each. The models
+/// themselves are on [AiModelsScreen].
 /// The voice [VoiceSettingsScreen._preview] is playing.
 int? _previewing;
 
@@ -131,14 +131,12 @@ class VoiceSettingsScreen extends StatelessWidget {
   const VoiceSettingsScreen({
     super.key,
     required this.from,
-    required this.speech,
     required this.downloads,
     required this.onVoice,
   });
 
   /// Menu path to this screen.
   final List<String> from;
-  final Recognizer speech;
   final ModelDownloads downloads;
 
   /// Saves the chosen read voice (an index into [readVoices]).
@@ -147,94 +145,35 @@ class VoiceSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      speech,
       downloads,
       Reader.instance.voice,
       Reader.instance.speaking,
     ]),
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
-      final locked = speech.busy || speech.listening;
+      final onPhone = downloads.onPhone.contains(ReadModel.supertonic);
       return AppPage(
         trail: [...from, '음성 설정'],
         children: [
           const ScreenTitle('', '음성 설정'),
           const SizedBox(height: 4),
           Text(
-            locked
-                ? '듣는 중이거나 모델을 적용 중일 때는 바꿀 수 없어요'
-                : '받은 모델은 인터넷 없이 이 휴대폰 안에서만 인식해요',
+            onPhone ? '메일을 읽어 줄 목소리를 골라요' : 'AI 모델에서 읽기 목소리를 먼저 받아 주세요',
             style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 20),
-          if (downloads.shown != null) ...[
-            DownloadBanner(downloads),
-            const SizedBox(height: 16),
-          ],
-          MenuGroup(
-            header: '말 알아듣기',
-            indent: 16,
-            bottom: 24,
-            children: [
-              for (final m in SpeechModel.values)
-                _modelRow(context, m, colors, locked),
-            ],
-          ),
-          MenuGroup(
-            header: '읽어 주는 목소리',
-            children: [
-              _readRow(context, colors),
-              if (downloads.onPhone.contains(ReadModel.supertonic))
+          if (onPhone)
+            MenuGroup(
+              header: '읽어 주는 목소리',
+              children: [
                 for (final (i, name) in readVoices.indexed)
                   _voiceRow(context, i, name, colors),
-            ],
-          ),
+              ],
+            ),
         ],
       );
     },
   );
-
-  /// Deletes [model]'s files after asking.
-  Future<void> _delete(BuildContext context, SpeechModel model) async {
-    if (!await confirmDelete(context, model.label, model.size)) return;
-    final deleted = await speech.delete(
-      model,
-      removed: () => downloads.forget(model),
-    );
-    if (!deleted && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${model.label} 모델을 삭제하지 못했어요. 다시 시도해 주세요.')),
-      );
-    }
-  }
-
-  /// The read voice: download it, or delete it once it's on the phone.
-  Widget _readRow(BuildContext context, ColorScheme colors) {
-    const model = ReadModel.supertonic;
-    final onPhone = downloads.onPhone.contains(model);
-    return MenuRow(
-      'Supertonic',
-      onPhone ? '휴대폰 안에서 만든 목소리로 읽어요' : '메일을 읽으려면 한 번 내려받아요 · ${model.size}',
-      icon: Icons.volume_up_rounded,
-      trailing: downloads.downloading == model
-          // The banner above has the progress and 취소.
-          ? Text('내려받는 중…', style: TextStyle(color: colors.onSurfaceVariant))
-          : onPhone
-          ? TextButton.icon(
-              onPressed: () => _deleteRead(context),
-              icon: const Icon(Icons.delete_outline_rounded),
-              label: const Text('삭제'),
-              style: TextButton.styleFrom(foregroundColor: colors.error),
-            )
-          : OutlinedButton.icon(
-              onPressed: downloads.downloading != null
-                  ? null
-                  : () => requestReadDownload(context, downloads),
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('내려받기'),
-            ),
-    );
-  }
 
   /// One voice: tap to use it, ▶ to hear it.
   Widget _voiceRow(
@@ -271,137 +210,6 @@ class VoiceSettingsScreen extends StatelessWidget {
     if (problem != null && problem != Reader.cut && context.mounted) {
       showProblem(context, problem);
     }
-  }
-
-  Future<void> _deleteRead(BuildContext context) async {
-    const model = ReadModel.supertonic;
-    if (!await confirmDelete(context, model.label, model.size)) return;
-    try {
-      // The loaded model holds its files open.
-      await Reader.instance.unload();
-      await Directory(await model.dir).delete(recursive: true);
-    } on FileSystemException {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${model.label} 모델을 삭제하지 못했어요. 다시 시도해 주세요.')),
-        );
-      }
-    }
-    await downloads.forget(model);
-  }
-
-  /// One model in the 말 알아듣기 group: name, size and what it's good for,
-  /// then its state (사용 중, downloading) and what can be done with it.
-  Widget _modelRow(
-    BuildContext context,
-    SpeechModel m,
-    ColorScheme colors,
-    bool locked,
-  ) {
-    final onPhone = downloads.onPhone.contains(m);
-    final inUse = m == speech.model && speech.loaded;
-    final downloading = downloads.downloading == m;
-    final deleting = speech.deleting == m;
-    final applying = deleting || speech.busy && m == speech.model;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text.rich(
-            TextSpan(
-              text: m.label,
-              children: [
-                TextSpan(
-                  text: '  ${m.title} · ${m.size}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${m.blurb}. ${m.recommend} 좋아요.',
-            style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              if (inUse && !applying)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '사용 중',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.primary,
-                    ),
-                  ),
-                )
-              else if (applying)
-                Row(
-                  children: [
-                    const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      deleting ? '삭제 중…' : '적용 중…',
-                      style: TextStyle(color: colors.onSurfaceVariant),
-                    ),
-                  ],
-                )
-              // The banner above has the progress and 취소.
-              else if (downloading)
-                Text(
-                  '내려받는 중…',
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                )
-              else if (!onPhone)
-                OutlinedButton.icon(
-                  onPressed: locked || downloads.downloading != null
-                      ? null
-                      : () => useModel(context, speech, downloads, m),
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('내려받기'),
-                )
-              else if (!inUse)
-                FilledButton(
-                  onPressed: locked
-                      ? null
-                      : () => useModel(context, speech, downloads, m),
-                  // The theme's full-width minimum has no width to fill in
-                  // a Row, which threw in layout and left the screen blank.
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                  child: const Text('이 모델 쓰기'),
-                ),
-              const Spacer(),
-              if (onPhone)
-                TextButton.icon(
-                  onPressed: locked ? null : () => _delete(context, m),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('삭제'),
-                  style: TextButton.styleFrom(foregroundColor: colors.error),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -497,11 +305,53 @@ class DownloadBanner extends StatelessWidget {
 
 /// While the summary model isn't on the phone: how far it got, and what
 /// waits for it, so a missing summary or 중요 mark isn't a mystery.
+/// Asks once, the first time, whether models may download on mobile data
+/// (they total about 3.2 GB), and saves the answer through [onChanged]. Only
+/// then queues the summary model ([summary], if not on the phone): later
+/// launches leave it, so a model the user removed stays removed.
+Future<void> askModelNetwork(
+  BuildContext context,
+  AppSettings settings,
+  ValueChanged<AppSettings> onChanged, {
+  Summarizer? summary,
+}) async {
+  if (settings.mobileData != null) return;
+  final mobile = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      title: const Text('AI 모델을 어떻게 받을까요?'),
+      content: const Text(
+        '음성인식·읽기·요약 모델은 모두 합쳐 약 3.2GB예요. 모바일 데이터로 받으면 '
+        '요금제에 따라 데이터 요금이 나올 수 있어요. '
+        '설정 → AI 모델에서 언제든 바꿀 수 있어요.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Wi-Fi에서만 받기'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('모바일 데이터로도 받기'),
+        ),
+      ],
+    ),
+  );
+  if (mobile == null) return;
+  onChanged(settings.copyWith(mobileData: mobile));
+  if (summary == null || await summary.installed) return;
+  await summary.download();
+}
+
 class SummaryNotice extends StatefulWidget {
-  const SummaryNotice({super.key, this.compact = false});
+  const SummaryNotice({super.key, this.compact = false, this.onOpen});
 
   /// A short line, for the voice home's greeting.
   final bool compact;
+
+  /// Opens AI 모델, where the download can be followed, cancelled or redone.
+  final VoidCallback? onOpen;
 
   /// What the app can't do until the model is here.
   static const lacks =
@@ -522,12 +372,14 @@ class _SummaryNoticeState extends State<SummaryNotice> {
   void initState() {
     super.initState();
     _summary.progress.addListener(_moved);
+    _summary.waiting.addListener(_moved);
     _check();
   }
 
   @override
   void dispose() {
     _summary.progress.removeListener(_moved);
+    _summary.waiting.removeListener(_moved);
     super.dispose();
   }
 
@@ -552,9 +404,10 @@ class _SummaryNoticeState extends State<SummaryNotice> {
     if (_on != false) return const SizedBox.shrink();
     final colors = Theme.of(context).colorScheme;
     final percent = _summary.progress.value;
+    // Queued: Wi-Fi only without Wi-Fi, or no working connection.
+    final onWifi = _summary.waiting.value;
     final title = switch (percent) {
-      // Queued until Wi-Fi, or just started.
-      0 => '요약 모델을 Wi-Fi에서 받을 거예요',
+      _ when onWifi => '${wifiOnly ? 'Wi-Fi' : '인터넷'}에 연결되면 요약 모델을 받아요',
       final p? => '요약 모델 받는 중 $p%',
       null when _summary.failed => '요약 모델을 받지 못했어요',
       null => '요약 모델이 아직 없어요',
@@ -567,7 +420,7 @@ class _SummaryNoticeState extends State<SummaryNotice> {
         style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
       );
     }
-    return Container(
+    final card = Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
       decoration: BoxDecoration(
         color: colors.surfaceContainer,
@@ -615,6 +468,12 @@ class _SummaryNoticeState extends State<SummaryNotice> {
           ),
         ],
       ),
+    );
+    if (widget.onOpen == null) return card;
+    return InkWell(
+      onTap: widget.onOpen,
+      borderRadius: BorderRadius.circular(12),
+      child: card,
     );
   }
 }

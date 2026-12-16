@@ -124,7 +124,19 @@ class _TtsWorker {
 /// Reads text aloud with Supertonic 3, on the phone: the text never leaves
 /// it. Sentence by sentence, voicing the next while the current one plays.
 class Reader {
-  static const _playbackRate = 1.5;
+  // shortcut: "천천히/빨리" lasts until the app restarts; save it in
+  // AppSettings if people want it kept.
+  static double _playbackRate = 1.25;
+
+  /// "천천히"/"빨리": a step of 0.25 within 1–1.75x. Says what it did.
+  static String changeSpeed({required bool faster}) {
+    final next = (_playbackRate + (faster ? 0.25 : -0.25)).clamp(1.0, 1.75);
+    if (next == _playbackRate) {
+      return faster ? '지금이 가장 빠른 속도예요.' : '지금이 가장 느린 속도예요.';
+    }
+    _playbackRate = next;
+    return faster ? '조금 빨리 읽을게요.' : '조금 천천히 읽을게요.';
+  }
 
   Reader._() {
     // An error event would otherwise leave a sentence waiting forever.
@@ -222,7 +234,13 @@ class Reader {
     if (run != _run) return cut;
     speaking.value = true;
     await _say(worker, text, run, sid);
-    if (then != null && run == _run) await _say(worker, await then, run, sid);
+    if (then != null && run == _run) {
+      // How long the reading falls silent waiting for it (the summary).
+      final clock = Stopwatch()..start();
+      final rest = await then;
+      debugPrint('tts: waited ${clock.elapsedMilliseconds}ms for the rest');
+      await _say(worker, rest, run, sid);
+    }
     if (run != _run) return cut;
     speaking.value = false;
     return null;
@@ -241,7 +259,14 @@ class Reader {
       return (path, await worker.voice(sentence, sid, path));
     }
 
+    final clock = Stopwatch()..start();
     var next = sentences.isEmpty ? null : voiced(sentences.first);
+    // Time to the first sound; no text in the log.
+    next?.then(
+      (_) =>
+          debugPrint('tts: first sentence in ${clock.elapsedMilliseconds}ms'),
+      onError: (_) {},
+    );
     for (var i = 0; i < sentences.length; i++) {
       final (path, length) = await next!;
       if (run != _run) return;

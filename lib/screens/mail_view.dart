@@ -19,6 +19,17 @@ import 'compose.dart';
 import 'help.dart';
 import 'settings.dart';
 
+/// When a mail came, for its page: "12월 16일 (수) 오후 3:05", with the
+/// year when it isn't this year's.
+String mailDateLabel(DateTime date, DateTime now) {
+  final d = date.toLocal();
+  final hour = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  final minute = d.minute.toString().padLeft(2, '0');
+  return '${d.year == now.year ? '' : '${d.year}년 '}${d.month}월 ${d.day}일 '
+      '(${'월화수목금토일'[d.weekday - 1]}) '
+      '${d.hour < 12 ? '오전' : '오후'} $hour:$minute';
+}
+
 /// 03 — reads one unread mail aloud, with a waveform while it plays.
 /// Whether [said] asks to skip to the next mail. Only a bare "다음" counts:
 /// the mic also catches the app's own voice and mail text like "다음 주
@@ -32,7 +43,10 @@ final _previous = RegExp(r'^(이전|이전거|이전꺼|이전메일|전메일|�
 
 /// [said] without spaces: SenseVoice writes "읽 어 줘" and "그 만" with a
 /// space between syllables, which the plain words below would never match.
-String tight(String said) => said.replaceAll(RegExp(r'\s+'), '');
+/// The recogniser also writes 메일 as 매일; commands are about mail, so it
+/// counts as 메일 here (never in dictated text, where 매일 may be meant).
+String tight(String said) =>
+    said.replaceAll(RegExp(r'\s+'), '').replaceAll('매일', '메일');
 
 // ponytail: keyword match, not intent parsing; enough for "어, 해줘" /
 // "나중에" until a real assistant backend answers.
@@ -44,6 +58,12 @@ final _yes = RegExp(r'읽어|읊어|해줘|그래|좋아|^(응|네|예|어)[.!?]
 /// "나중에", "그만" or "취소".
 bool isLaterCommand(String said) => _later.hasMatch(tight(said));
 final _later = RegExp(r'나중|그만|취소');
+
+/// Not for the example mails, nor for what the user sent.
+bool canReply(Mail mail) =>
+    mail.account != null &&
+    mail.address.isNotEmpty &&
+    mail.folder != MailFolder.sent;
 
 class BriefingScreen extends StatefulWidget {
   const BriefingScreen({
@@ -57,7 +77,28 @@ class BriefingScreen extends StatefulWidget {
     this.onMore,
     this.leaveOnStop = false,
     this.settings,
+    this.limit,
+    this.onSearch,
+    this.onLeave,
+    this.onEnd,
+    this.onSent,
   });
+
+  /// After a reply goes out: shows the sent mail list.
+  final VoidCallback? onSent;
+
+  /// Reading ran out (all read, or the "N건만" asked for): not stopped or
+  /// backed out of, so whoever opened this can ask what next.
+  final VoidCallback? onEnd;
+
+  /// The mail shown when this screen closes, for "답장해 줘" said after.
+  final ValueChanged<Mail>? onLeave;
+
+  /// "3건만 읽어 줘": stops after this many, counted from [index].
+  final int? limit;
+
+  /// A search said while reading: this screen closes and hands it over.
+  final ValueChanged<VoiceIntent>? onSearch;
 
   /// For a spoken reply Gemma writes up; null keeps the dictation as said.
   final AppSettings? settings;
@@ -92,6 +133,12 @@ class BriefingScreen extends StatefulWidget {
 class _BriefingScreenState extends State<BriefingScreen>
     with SingleTickerProviderStateMixin {
   late int _index = widget.index;
+
+  /// The last mail to read hands-free, for "N건만"; null reads on.
+  late int? _last = switch (widget.limit) {
+    final n? => widget.index + n - 1,
+    null => null,
+  };
   String? _lastFrom;
   int _streak = 0;
 
@@ -176,9 +223,11 @@ class _BriefingScreenState extends State<BriefingScreen>
 
   @override
   void dispose() {
+    widget.onLeave?.call(_loaded[_index] ?? _mails[_index]);
     _reader.speaking.removeListener(_syncWave);
     ModelDownloads.current?.removeListener(_rebuild);
     _answerWait?.cancel();
+    _deleteWait?.cancel();
     _unhear();
     _reader.stop();
     _wave.dispose();
@@ -319,7 +368,9 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (s == null || !s.loaded || s.listening) return;
     if (!await s.micAllowed) return;
     if (!mounted || !_auto) return;
-    _homeOnSpeech = s.onSpeech;
+    // Again after the mic stopped by itself: what to give back is kept, or
+    // this screen would hand the mic to itself and home would go deaf.
+    if (s.onSpeech != _onSpeech) _homeOnSpeech = s.onSpeech;
     s.onSpeech = _onSpeech;
     await s.toggleListening(echoCancel: true);
     if (mounted) setState(() {});
@@ -344,6 +395,13 @@ class _BriefingScreenState extends State<BriefingScreen>
   void _onSpeech() {
     final s = widget.speech!;
     if (s.heard.isEmpty) return;
+    if (_deleting != null) {
+      final said = s.heard.trim();
+      s.clear();
+      // Anything but a plain yes keeps the mail.
+      _deleteAnswered(deleteAnswer(said) ?? false);
+      return;
+    }
     if (_asking != null) {
       final said = s.heard.trim();
       s.clear();
@@ -368,15 +426,19 @@ class _BriefingScreenState extends State<BriefingScreen>
     s.clear();
     if (!_auto) return;
     final quick = commandInEcho(said, _reader.spokenText);
-    if (quick == Quick.reply) return _voiceReply();
+    // The mail being heard when it was said, not when Gemma is done.
+    final heard = _heardIndex();
+    if (quick == Quick.reply) return _voiceReply(heard);
     if (quick != null) return _obey(quick);
-    // Not a plain command: Gemma guesses what a mis-heard sentence meant.
+    // Not a plain command: Gemma guesses what a mis-heard sentence meant,
+    // unless it's mostly the reading itself.
+    if (isEcho(said, _reader.spokenText)) return;
     if (_judging) return;
     _judging = true;
-    judgeSaid(said, reading: true).then((a) {
+    judgeSaid(said, reading: true).then((intent) {
       _judging = false;
       if (!mounted || !_auto) return;
-      switch (a) {
+      switch (intent?.action) {
         case IntentAction.stop || IntentAction.later:
           _obey(Quick.stop);
         case IntentAction.next:
@@ -384,10 +446,99 @@ class _BriefingScreenState extends State<BriefingScreen>
         case IntentAction.previous:
           _obey(Quick.previous);
         case IntentAction.reply:
-          _voiceReply();
+          _voiceReply(heard);
+        case IntentAction.repeat:
+          _again('다시 읽어드릴게요.');
+        case IntentAction.delete:
+          _askDelete(heard);
+        case IntentAction.whole:
+          _again('본문 전체를 읽어드릴게요.', whole: true);
+        case IntentAction.slower || IntentAction.faster:
+          _again(
+            Reader.changeSpeed(faster: intent!.action == IntentAction.faster),
+          );
+        case IntentAction.read
+            when intent!.important && widget.onSearch != null:
+          _stopReading();
+          Navigator.of(context).pop();
+          widget.onSearch!(intent);
+        case IntentAction.read when intent!.count != null:
+          final n = intent.count!;
+          _last = _index + n - 1;
+          _again('지금 메일부터 $n건만 읽어드릴게요.');
+        case IntentAction.search
+            when intent!.query != null && widget.onSearch != null:
+          _stopReading();
+          Navigator.of(context).pop();
+          widget.onSearch!(intent);
         case _:
       }
     });
+  }
+
+  /// Mail [_deleting] is waiting on "휴지통으로 옮길까요?".
+  Mail? _deleting;
+  Timer? _deleteWait;
+
+  /// "지워 줘": asks first, out loud and with buttons; only a yes moves it.
+  Future<void> _askDelete(int at) async {
+    final mail = _loaded[at] ?? _mails[at];
+    final inbox =
+        mail.folder == MailFolder.all || mail.folder == MailFolder.unread;
+    if (mail.account == null || mail.uid == null || !inbox) {
+      return _again('이 메일은 지울 수 없어요.');
+    }
+    _reader.stop();
+    setState(() {
+      if (at != _index) _index = at;
+      _deleting = mail;
+    });
+    final problem = await _reader.speak(
+      '${mail.from} 메일을 휴지통으로 옮길까요? 네 또는 아니요로 말씀해 주세요.',
+    );
+    if (!mounted || _deleting != mail || problem == Reader.cut) return;
+    final s = widget.speech;
+    if (s == null || s.onSpeech != _onSpeech) return;
+    await _restartMic(s, echoCancel: false);
+    _deleteWait?.cancel();
+    // Quiet is a no.
+    _deleteWait = Timer(const Duration(seconds: 8), () {
+      if (mounted && _deleting == mail && !s.hearing && s.partial.isEmpty) {
+        _deleteAnswered(false);
+      }
+    });
+  }
+
+  Future<void> _deleteAnswered(bool yes) async {
+    final mail = _deleting;
+    if (mail == null) return;
+    _deleteWait?.cancel();
+    setState(() => _deleting = null);
+    final s = widget.speech;
+    if (s != null) _restartMic(s, echoCancel: true);
+    if (!yes) return _again('지우지 않았어요. 이어서 읽을게요.');
+    try {
+      await mail.account!.moveToTrash(mail.uid!);
+    } catch (e) {
+      debugPrint('move to trash failed: $e');
+      if (mounted) showProblem(context, '메일을 지우지 못했어요. (D-01)');
+      return _again('메일을 지우지 못했어요.');
+    }
+    widget.onRead?.call(mail); // out of the unread list
+    if (!mounted) return;
+    await _reader.speak('휴지통으로 옮겼어요.');
+    if (!mounted || !_auto) return;
+    _readNext();
+  }
+
+  /// Says what was understood, then reads the mail shown from its top;
+  /// with [whole], all of its body instead of the summary.
+  Future<void> _again(String text, {bool whole = false}) async {
+    _reader.stop();
+    final problem = await _reader.speak(text);
+    if (!mounted || !_auto || problem == Reader.cut) return;
+    _whole = whole;
+    _read(whole: whole);
   }
 
   void _obey(Quick q) {
@@ -419,7 +570,11 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// Hands-free reading: on to the next mail, or the next unread ones.
   void _readNext() {
     if (!mounted) return; // The screen was left while the last mail read.
+    if (_last case final last? when _index >= last) {
+      return _stopAtEnd(leave: true, text: '말씀하신 메일을 다 읽었어요.');
+    }
     if (_index < _mails.length - 1) {
+      _movedOn();
       setState(() => _index++);
       _markShown();
       _read(next: true);
@@ -447,6 +602,7 @@ class _BriefingScreenState extends State<BriefingScreen>
       for (final unit in units) {
         if (unit.length > 1) _bundles[unit.first] = unit;
       }
+      _movedOn();
       _index++;
     });
     _markShown();
@@ -455,10 +611,11 @@ class _BriefingScreenState extends State<BriefingScreen>
 
   /// Says nothing is left; with [leave], back to the screen that opened
   /// this one, unless something was opened over it meanwhile.
-  void _stopAtEnd({bool leave = false}) {
+  void _stopAtEnd({bool leave = false, String text = _end}) {
+    if (leave) widget.onEnd?.call();
     setState(() => _auto = false);
     _unhear();
-    _reader.speak(_end).then((problem) {
+    _reader.speak(text).then((problem) {
       if (!leave || !mounted || problem == Reader.cut) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
       Navigator.of(context).pop();
@@ -497,17 +654,31 @@ class _BriefingScreenState extends State<BriefingScreen>
   /// A screen is open on top, so the mail's WebView is put away.
   bool _covered = false;
 
-  /// Not for the example mails, nor for what the user sent.
-  static bool _canReply(Mail mail) =>
-      mail.account != null &&
-      mail.address.isNotEmpty &&
-      mail.folder != MailFolder.sent;
+  /// When reading last moved on, and from which mail.
+  DateTime? _movedAt;
+  int _movedFrom = 0;
 
-  /// "답장해 줘" while reading: the reply opens at the mail being read, and
-  /// starts by taking what to say.
-  void _voiceReply() {
-    final mail = _loaded[_index] ?? _mails[_index];
-    if (_canReply(mail)) _reply(mail, byVoice: true);
+  void _movedOn() {
+    _movedAt = DateTime.now();
+    _movedFrom = _index;
+  }
+
+  /// The mail a command was meant for: right after reading moved on, while
+  /// the next one's intro plays, still the one just finished.
+  int _heardIndex() =>
+      _movedAt != null &&
+          DateTime.now().difference(_movedAt!) < const Duration(seconds: 6)
+      ? _movedFrom
+      : _index;
+
+  /// "답장해 줘" while reading: back at mail [i] (the one heard), reading
+  /// stops there and its reply opens, starting by taking what to say.
+  void _voiceReply([int? i]) {
+    final at = i ?? _index;
+    final mail = _loaded[at] ?? _mails[at];
+    if (!canReply(mail)) return;
+    if (at != _index) setState(() => _index = at);
+    _reply(mail, byVoice: true);
   }
 
   /// Opens the reply to [mail] over this screen; [byVoice] starts with
@@ -519,6 +690,7 @@ class _BriefingScreenState extends State<BriefingScreen>
       context,
       MaterialPageRoute(
         builder: (_) => ComposeScreen(
+          onSent: widget.onSent,
           mail: mail,
           from: [...widget.from, '메일 내용'],
           speech: widget.speech,
@@ -540,10 +712,10 @@ class _BriefingScreenState extends State<BriefingScreen>
     final mail = _loaded[_index] ?? _mails[_index];
     // No voice to read with until it lands.
     final installing = ModelDownloads.current?.readInstalling;
-    final canReply = _canReply(mail);
+    final replyable = canReply(mail);
     return AppPage(
       trail: [...widget.from, '메일 내용'],
-      floating: canReply
+      floating: replyable
           ? WritePill(
               '답장하기',
               icon: Icons.reply_rounded,
@@ -551,6 +723,39 @@ class _BriefingScreenState extends State<BriefingScreen>
             )
           : null,
       children: [
+        if (_deleting case final mail?) ...[
+          VoiceCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${mail.from} 메일을 휴지통으로 옮길까요?',
+                  style: const TextStyle(fontSize: 18, height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => _deleteAnswered(true),
+                        child: const Text('휴지통으로'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _deleteAnswered(false),
+                        child: const Text('취소'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         if (_asking case final group?) ...[
           VoiceCard(
             padding: const EdgeInsets.all(18),
@@ -611,6 +816,13 @@ class _BriefingScreenState extends State<BriefingScreen>
           mail.subject,
           style: TextStyle(fontSize: 16, color: colors.onSurfaceVariant),
         ),
+        if (mail.date case final date?) ...[
+          const SizedBox(height: 4),
+          Text(
+            mailDateLabel(date, DateTime.now()),
+            style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+          ),
+        ],
         const SizedBox(height: 16),
         Divider(color: colors.outlineVariant),
         const SizedBox(height: 16),

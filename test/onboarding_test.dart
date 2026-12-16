@@ -181,6 +181,7 @@ void main() {
           onChanged: saved.add,
           accountsScreen: (_) => const SizedBox(),
           voiceScreen: (_) => const SizedBox(),
+          aiModelsScreen: (_, _, _) => const SizedBox(),
         ),
       ),
     );

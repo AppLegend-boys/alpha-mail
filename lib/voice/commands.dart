@@ -56,13 +56,68 @@ Quick? commandInEcho(String said, String spoken) {
   return null;
 }
 
+/// The answer to "휴지통으로 옮길까요?": true only for a plain yes or
+/// "삭제해/지워" said alone, false for a no, null for anything else. Fixed
+/// words, never Gemma: a guess must not throw mail away.
+bool? deleteAnswer(String said) {
+  final t = tight(said);
+  if (RegExp(
+    r'^(네|응|예|어|그래|좋아|옮겨|삭제|지워|버려)(요|해|해요|해줘|줘|줘요|주세요)?[.!?]?$',
+  ).hasMatch(t)) {
+    return true;
+  }
+  if (RegExp(r'^(아니|아니요|아뇨|아니야|취소|하지마|됐어|그만)').hasMatch(t)) return false;
+  return null;
+}
+
+/// Whether [said] is mostly the app's own reading coming back through the
+/// mic: a long fragment (commands are short) whose words of two or more
+/// letters are half or more in [spoken]. One-letter words (다, 줘, 거) are
+/// in almost any Korean text, so they don't count. Not worth asking Gemma,
+/// which would only hold up the model and might find a command in it.
+bool isEcho(String said, String spoken) {
+  if (tight(said).length < 10) return false;
+  final words = [
+    for (final w in said.trim().split(RegExp(r'\s+')))
+      if (tight(w).length >= 2) tight(w),
+  ];
+  if (words.isEmpty) return false;
+  final read = tight(spoken);
+  return words.where(read.contains).length * 2 >= words.length;
+}
+
 // Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
 // or "그만두기로" in it must not stop the reading.
 final _stop = RegExp(r'^(그만|멈춰)(해|해요|해줘|요|줘|읽어|읽어줘|읽어요)?[.!?]?$');
 RegExp _bare(String word) => RegExp('^$word(요|해|해줘|줘)?[.!?]?\$');
 
 /// What Gemma understood a sentence to ask for.
-enum IntentAction { read, later, reply, stop, next, previous, search, none }
+enum IntentAction {
+  read,
+  later,
+  reply,
+  stop,
+  next,
+  previous,
+  search,
+
+  /// The mail being read, again from the top.
+  repeat,
+
+  /// How many unread mails there are.
+  howMany,
+
+  /// The mail being read, its whole body instead of the summary.
+  whole,
+
+  /// Reading speed, a step down or up.
+  slower,
+  faster,
+
+  /// The mail being read, to the trash once the user says yes.
+  delete,
+  none,
+}
 
 class VoiceIntent {
   const VoiceIntent({
@@ -70,6 +125,9 @@ class VoiceIntent {
     this.mails,
     this.content,
     this.query,
+    this.count,
+    this.read = false,
+    this.important = false,
   });
 
   final IntentAction action;
@@ -83,6 +141,16 @@ class VoiceIntent {
 
   /// What to look for, for [IntentAction.search].
   final MailQuery? query;
+
+  /// "2건만 읽어 줘": read no more than this many.
+  final int? count;
+
+  /// A search asked to be read, not only found: "노션에서 온 거 읽어 줘".
+  final bool read;
+
+  /// "중요한 거 읽어 줘": the important mail, read or not, which the app
+  /// picks itself rather than Gemma by number.
+  final bool important;
 }
 
 /// Gemma's answer as an intent, or null when it isn't the JSON asked for.
@@ -95,16 +163,25 @@ VoiceIntent? parseIntent(String output) {
     if (json is! Map) return null;
     final action = IntentAction.values.asNameMap()[json['action']];
     if (action == null) return null;
+    final count = json['count'];
+    final n = count is int && count > 0 && count <= 50 ? count : null;
     if (action == IntentAction.search) {
       final query = MailQuery.fromJson(Map<String, dynamic>.from(json));
       // Nothing to ask the server: a search with no query, so the app asks
       // what to look for.
-      return VoiceIntent(action: action, query: query.isEmpty ? null : query);
+      return VoiceIntent(
+        action: action,
+        query: query.isEmpty ? null : query,
+        count: n,
+        read: json['read'] == true,
+      );
     }
     final mails = json['mails'];
     final content = json['content'];
     return VoiceIntent(
       action: action,
+      count: n,
+      important: json['important'] == true,
       mails: mails is List ? mails.whereType<int>().toList() : null,
       content: content is String && content.trim().isNotEmpty
           ? content.trim()
@@ -130,7 +207,6 @@ String intentPrompt(
   required int unread,
   required bool reading,
   required DateTime now,
-  List<String> senders = const [],
 }) {
   String day(DateTime? d) => d == null
       ? ''
@@ -146,6 +222,11 @@ String intentPrompt(
         m.from,
         m.subject,
         day(m.date?.toLocal()),
+        ...switch (mailKind(m)) {
+          MailKind.important => ['중요'],
+          MailKind.promo || MailKind.ad => ['광고'],
+          _ => <String>[],
+        },
         if (i >= unread) '이미 읽음',
       ].join(' · '),
   ].join('\n');
@@ -155,11 +236,12 @@ String intentPrompt(
       '바꿔 주세요. 설명은 쓰지 마세요.\n'
       '사용자의 말은 음성인식으로 받아 적은 것이라 소리가 비슷한 다른 말로 '
       '잘못 적혀 있을 수 있어요. 예를 들어 "이거줘"는 "읽어 줘", '
-      '"네이버 메 말"은 "네이버 메일"일 수 있고, "그만"은 "구만", "그 마", '
+      '"네이버 메 말"은 "네이버 메일"일 수 있고, "메일"은 "매일"로 자주 적혀요'
+      '("노션 매일 읽어 줘"는 "노션 메일 읽어 줘"). "그만"은 "구만", "그 마", '
       '"다음"은 "다 음", "이전"은 "이 전"처럼 적힐 수 있으니 소리를 떠올려 뜻을 짐작하세요.\n\n'
       '예시 메일 목록:\n'
-      '0. 네이버 메일 · 김민지 · 회의 일정 · 어제\n'
-      '1. Gmail · 쿠팡 · 배송 안내 · 오늘\n'
+      '0. 네이버 메일 · 김민지 · 회의 일정 · 어제 · 중요\n'
+      '1. Gmail · 쿠팡 · 배송 안내 · 오늘 · 광고\n'
       '2. 네이버 메일 · 박서준 · 견적서 · 오늘 · 이미 읽음\n'
       '예시:\n'
       '"응 읽어 줘" → {"action":"read"}\n'
@@ -168,11 +250,25 @@ String intentPrompt(
       '"지메일부터 읽어 줘" → {"action":"read","mails":[1,0]}\n'
       '"오늘 온 거 읽어 줘" → {"action":"read","mails":[1]}\n'
       '"처음부터 다시" → {"action":"read","mails":[0,1,2]}\n'
+      '"2건만 읽어 줘" → {"action":"read","count":2}\n'
+      '"중요한 것만 읽어 줘", "중요한 거 읽어 줘" → {"action":"read","important":true}\n'
+      '"중요한 거 2개만" → {"action":"read","important":true,"count":2}\n'
+      '"광고 빼고 읽어 줘" → {"action":"read","mails":[0]}\n'
+      '"안 읽은 메일 몇 개야?" → {"action":"howMany"}\n'
+      '"두 번째 거 읽어 줘" → {"action":"read","mails":[1]}\n'
+      '"마지막 거 읽어 줘" → {"action":"read","mails":[2]}\n'
+      '"좀 천천히 읽어 줘", "너무 빨라" → {"action":"slower"}\n'
+      '"빨리 읽어 줘", "너무 느려" → {"action":"faster"}\n'
       '"박서준 메일 읽어 줘" → {"action":"read","mails":[2]}\n'
+      '"최근 스타벅스에서 온 메일 읽어 줘"(목록에 스타벅스가 없음) → '
+      '{"action":"search","from":"Starbucks","read":true}\n'
+      '"노션에서 온 거 최근 거만 읽어 줘"(목록에 노션이 없음) → '
+      '{"action":"search","from":"Notion","read":true,"count":1}\n'
       '"아웃룩 메일 읽어 줘" → {"action":"read","mails":[]}\n'
       '"김민지가 보낸 메일만 볼 수 있어?" → {"action":"search","from":"김민지"}\n'
       '"한 달 전쯤에 김민지한테 온 메일 찾아줘" → '
       '{"action":"search","from":"김민지","aroundDaysAgo":30}\n'
+      '"스타벅스에서 온 거 있나?" → {"action":"search","from":"Starbucks"}\n'
       '"견적서 관련된 메일 찾아줘" → '
       '{"action":"search","keywords":["견적서","견적"]}\n'
       '"지난주에 온 거" → {"action":"search","newerThanDays":7}\n'
@@ -180,15 +276,25 @@ String intentPrompt(
       '"그만" → {"action":"stop"}\n'
       '"다음 메일" → {"action":"next"}\n'
       '"이전 메일" → {"action":"previous"}\n'
+      '메일을 읽어 주는 중에 "다시 읽어 줘", "방금 거 다시" → {"action":"repeat"}\n'
+      '메일을 읽어 주는 중에 "전체 다 읽어 줘", "본문 읽어 줘", "요약 말고" → {"action":"whole"}\n'
+      '"이 메일 지워 줘", "삭제해 줘", "휴지통에 버려" → {"action":"delete"}\n'
       '"답장해 줘" → {"action":"reply"}\n'
       '"괜찮다고 보내자" → {"action":"reply","content":"괜찮다"}\n'
       '"내일 보내겠다고 답장해 줘" → {"action":"reply","content":"내일 보내겠다"}\n'
       '메일을 찾아 달라는 말은 search로, 날짜는 며칠 전인지로만 쓰고 계산하지 마세요.\n'
+      '"○○에서 온", "○○가 보낸", "○○ 메일"의 ○○는 from에 쓰고, keywords에는 제목이나 내용에 '
+      '들어간 말만 쓰세요. 회사·서비스 이름은 메일에 영어로 적히는 일이 많으니 영어 이름을 알면 '
+      '영어로 쓰세요(노션→Notion, 스타벅스→Starbucks, 쿠팡→Coupang).\n'
+      '찾아서 읽어 달라는 말이면 "read":true를, 개수를 말하면 "count"를 붙이세요. '
+      '"최근 거", "최근 거만"은 가장 최근 1건이에요.\n'
+      '읽어 달라는 보낸 사람이나 내용이 지금 메일 목록에 없으면 다른 메일을 고르지 말고 search로 하세요.\n'
       '앱에게 하는 말이 아니면(다른 사람과의 대화, 앱이 읽어 준 메일 문장) '
       '→ {"action":"none"}\n'
       '이미 읽은 메일은 사용자가 처음부터, 다시, 또는 그 메일을 콕 집어 말할 때만 고르세요.\n\n'
-      '${senders.isEmpty ? '' : '아는 보낸 사람: ${senders.join(', ')}\n'
-                '보낸 사람 이름은 이 중 가장 비슷한 것으로, 없으면 들은 그대로 쓰세요.\n'}'
+      // No list of known senders to match names to: the small model
+      // swapped a name not in it for one that was (노신용 → 송윤서).
+      '사람 이름은 들은 그대로 쓰고 다른 이름으로 바꾸지 마세요.\n'
       '지금 메일 목록:\n$list\n'
       '지금 상태: ${reading ? '메일을 읽어 주는 중' : '읽어 드릴지 묻는 중'}\n'
       '사용자: "$said" →';
@@ -246,9 +352,10 @@ String replySubject(String subject) =>
 /// What Gemma makes of [said] where no mail list is needed: while a mail is
 /// being read ([reading]) or when asked whether to read. Null when it isn't
 /// installed, fails, or gives no action.
-Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
+Future<VoiceIntent?> judgeSaid(String said, {required bool reading}) async {
   try {
     if (!await Summarizer.instance.installed) return null;
+    final clock = Stopwatch()..start();
     final out = await Summarizer.instance.complete(
       intentPrompt(
         said,
@@ -258,9 +365,11 @@ Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
         now: DateTime.now(),
       ),
     );
-    return parseIntent(out)?.action;
+    final intent = parseIntent(out);
+    debugPrint('judge: ${intent?.action.name} ${clock.elapsedMilliseconds}ms');
+    return intent;
   } catch (e) {
-    debugPrint('Gemma could not judge "$said": $e');
+    debugPrint('Gemma could not judge a sentence: $e');
     return null;
   }
 }

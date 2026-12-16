@@ -8,6 +8,29 @@ import 'read_model.dart';
 import 'speech.dart';
 import '../widgets.dart';
 
+/// Wi-Fi only unless mobile data was allowed; not asked yet counts as no.
+bd.RequireWiFi wifiRule(bool? mobileData) =>
+    mobileData == true ? bd.RequireWiFi.forNoTasks : bd.RequireWiFi.forAllTasks;
+
+/// Sets the rule for every model download. Queued ones take it on. With
+/// [reschedule] (mobile data just allowed) running ones are paused and resumed
+/// under it too, or one that loses Wi-Fi later would wait for Wi-Fi again;
+/// the pause keeps what was fetched, so the file doesn't start over.
+Future<void> applyMobileData(bool? mobileData, {bool reschedule = false}) {
+  wifiOnly = mobileData != true;
+  return bd.FileDownloader().requireWiFi(
+    wifiRule(mobileData),
+    rescheduleRunningTasks: reschedule,
+  );
+}
+
+/// The rule [applyMobileData] last set, for what a queued download waits on.
+bool wifiOnly = true;
+
+/// Queued and not started: on Wi-Fi only, that means waiting for Wi-Fi.
+bool waitingForNetwork(bd.TaskStatus status) =>
+    status == bd.TaskStatus.enqueued || status == bd.TaskStatus.waitingToRetry;
+
 /// Speech and read-voice model downloads, handed to the OS so they go on
 /// with the screen off or the app closed. One model downloads at a time.
 class ModelDownloads extends ChangeNotifier with SafeNotifier {

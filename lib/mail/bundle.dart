@@ -89,7 +89,7 @@ Future<bool?> judgeBundleAnswer(String said) async {
       _ => null,
     };
   } catch (e) {
-    debugPrint('Gemma could not judge the bundle answer "$said": $e');
+    debugPrint('Gemma could not judge the bundle answer: $e');
     return null;
   }
 }

@@ -7,6 +7,7 @@ import '../voice/read_model.dart';
 import '../voice/speech.dart';
 import '../widgets.dart';
 import 'settings.dart';
+import 'voice_settings.dart';
 
 /// Which part of [ProfileForm] to show.
 enum ProfileSection { who, style, all }
@@ -214,6 +215,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     if (_step == _last) return _finish();
     widget.onChanged(_settings);
     setState(() => _step++);
+    if (_step == _last && !isDesktop) {
+      // Kept here too, so 시작하기 doesn't save the old answer over it.
+      askModelNetwork(context, _settings, (s) {
+        _set(s);
+        widget.onChanged(s);
+      }, summary: Summarizer.instance);
+    }
   }
 
   @override
@@ -311,7 +319,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Text('지금 안 받아도 돼요. 처음 쓸 때 앱이 물어보고, 설정에서도 받을 수 있어요.', style: note),
           const SizedBox(height: 8),
           Text(
-            '요약·답장 모델(약 ${Summarizer.sizeLabel})은 Wi-Fi에 연결되면 알아서 받아요. '
+            '요약·답장 모델(약 ${Summarizer.sizeLabel})은 고른 방법대로 알아서 받아요. '
             '그동안에도 앱은 그대로 쓸 수 있어요.',
             style: note,
           ),
@@ -363,8 +371,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 }
 
 /// The speech and read models to download, each with its own 받기 button,
-/// one at a time through [ModelDownloads]. The summary model isn't here: the
-/// app fetches it on Wi-Fi by itself.
+/// one at a time through [ModelDownloads]. The summary model isn't here: a
+/// popup on reaching this step asks how to fetch it.
 class _ModelsStep extends StatefulWidget {
   const _ModelsStep(this.downloads);
 

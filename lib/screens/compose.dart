@@ -65,7 +65,11 @@ class ComposeScreen extends StatefulWidget {
     this.byVoice = false,
     this.signature = '',
     this.settings,
+    this.onSent,
   });
+
+  /// Once sent and closed: shows the sent mail list.
+  final VoidCallback? onSent;
 
   final List<String> from;
 
@@ -249,7 +253,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
     if (_dictated && _body.text.trim().isNotEmpty) return _confirm();
     _base = _body.text.trim();
     if (!await _say(
-      widget.mail == null ? '메일 내용을 말씀해 주세요.' : '답장 내용을 말씀해 주세요.',
+      widget.mail == null
+          ? '메일 내용을 말씀해 주세요.'
+          // Whose reply it is, so one opened at the wrong mail is heard.
+          : '${replyElsewhereWarning(_address, widget.mail)}'
+                '${recipientForSpeech(_address, answering: widget.mail)}에게 '
+                '보낼 답장 내용을 말씀해 주세요.',
     )) {
       return;
     }
@@ -386,7 +395,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final whole = _body.text.trim();
     final body = stripSignature(whole, widget.signature);
     if (!await _say(
-      '$lead $to에게 이렇게 보낼게요. $body. '
+      '$lead ${replyElsewhereWarning(_address, widget.mail)}'
+      '$to에게 이렇게 보낼게요. $body. '
       '${body == whole ? '' : '서명은 자동으로 붙어요. '}'
       '보낼까요? 보내, 다시, 취소 중에 말씀해 주세요.',
     )) {
@@ -492,7 +502,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
       _reader.speak('보냈어요.');
     }
     messenger.showSnackBar(const SnackBar(content: Text('보냈어요')));
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    Navigator.pop(context);
+    widget.onSent?.call();
   }
 
   /// What the status card says, or null to hide it.
@@ -607,9 +619,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
                         keyboardType: TextInputType.emailAddress,
                         onChanged: (typed) {
                           // A typed @ means a whole address; the menu steps aside.
-                          if (typed.contains('@') && _domain != null) {
-                            setState(() => _domain = null);
-                          }
+                          setState(() {
+                            if (typed.contains('@')) _domain = null;
+                          });
                           _edited(typed);
                         },
                         decoration: bare.copyWith(
@@ -618,53 +630,55 @@ class _ComposeScreenState extends State<ComposeScreen> {
                       ),
                     ),
                     // The field keeps the ID; the address after @ sits here
-                    // until sending. Empty means 직접 입력.
-                    PopupMenuButton<String>(
-                      tooltip: '@ 뒤 주소 고르기',
-                      onSelected: (domain) {
-                        // 직접 입력 puts the whole address in the field to edit;
-                        // a domain keeps only the ID.
-                        final typed = domain.isEmpty
-                            ? _address
-                            : _to.text.trim().split('@').first;
-                        _to.value = TextEditingValue(
-                          text: typed,
-                          selection: TextSelection.collapsed(
-                            offset: typed.length,
+                    // until sending. Empty means 직접 입력. Hidden while the
+                    // field holds a whole address, as a reply's does.
+                    if (!_to.text.contains('@'))
+                      PopupMenuButton<String>(
+                        tooltip: '@ 뒤 주소 고르기',
+                        onSelected: (domain) {
+                          // 직접 입력 puts the whole address in the field to edit;
+                          // a domain keeps only the ID.
+                          final typed = domain.isEmpty
+                              ? _address
+                              : _to.text.trim().split('@').first;
+                          _to.value = TextEditingValue(
+                            text: typed,
+                            selection: TextSelection.collapsed(
+                              offset: typed.length,
+                            ),
+                          );
+                          setState(
+                            () => _domain = domain.isEmpty ? null : domain,
+                          );
+                          _edited(typed);
+                        },
+                        itemBuilder: (_) => [
+                          for (final d in _domains)
+                            PopupMenuItem(value: d, child: Text('@$d')),
+                          const PopupMenuItem(value: '', child: Text('직접 입력')),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _domain == null ? '@주소' : '@$_domain',
+                                style: _domain == null
+                                    ? TextStyle(
+                                        fontSize: 15,
+                                        color: colors.onSurfaceVariant,
+                                      )
+                                    : text,
+                              ),
+                              Icon(
+                                Icons.arrow_drop_down_rounded,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ],
                           ),
-                        );
-                        setState(
-                          () => _domain = domain.isEmpty ? null : domain,
-                        );
-                        _edited(typed);
-                      },
-                      itemBuilder: (_) => [
-                        for (final d in _domains)
-                          PopupMenuItem(value: d, child: Text('@$d')),
-                        const PopupMenuItem(value: '', child: Text('직접 입력')),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _domain == null ? '@주소' : '@$_domain',
-                              style: _domain == null
-                                  ? TextStyle(
-                                      fontSize: 15,
-                                      color: colors.onSurfaceVariant,
-                                    )
-                                  : text,
-                            ),
-                            Icon(
-                              Icons.arrow_drop_down_rounded,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ],
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),

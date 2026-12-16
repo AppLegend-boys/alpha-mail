@@ -1,5 +1,6 @@
 // Every screen and shared widget, for files that use several.
 export 'mail/mail.dart';
+export 'screens/ai_models.dart';
 export 'screens/compose.dart';
 export 'screens/connect.dart';
 export 'screens/help.dart';

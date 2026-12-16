@@ -32,6 +32,22 @@ class StalledAccount extends MailAccount {
 }
 
 void main() {
+  test('메일 날짜는 요일·오전/오후로, 올해가 아니면 연도까지', () {
+    final now = DateTime(2026, 12, 16);
+    expect(
+      mailDateLabel(DateTime(2026, 12, 16, 15, 5), now),
+      '12월 16일 (수) 오후 3:05',
+    );
+    expect(
+      mailDateLabel(DateTime(2026, 1, 4, 0, 30), now),
+      '1월 4일 (일) 오전 12:30',
+    );
+    expect(
+      mailDateLabel(DateTime(2025, 3, 3, 12), now),
+      '2025년 3월 3일 (월) 오후 12:00',
+    );
+  });
+
   testWidgets('"다음"을 듣던 읽기 화면을 닫아도 예외가 없음', (tester) async {
     final speech = FakeRecognizer();
     await tester.pumpWidget(

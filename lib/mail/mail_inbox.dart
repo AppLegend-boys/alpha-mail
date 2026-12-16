@@ -62,7 +62,8 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       MailAccount a,
     ) async {
       try {
-        return await a.search(q).timeout(const Duration(seconds: 15));
+        // Long enough to read through [searchCandidates] mails' text.
+        return await a.search(q).timeout(const Duration(seconds: 30));
       } catch (e) {
         debugPrint('Search on ${a.address} failed: $e');
         failed.add(a.address);
@@ -129,6 +130,25 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
     return oldest;
   }
 
+  /// Important mail, read or not, newest first: the unread ones fetched
+  /// already and each account's newest [perAccount] mails.
+  // shortcut: read mail the model never judged (it judges unread only)
+  // counts as important only by the rules (starred, people written to).
+  Future<List<Mail>> important({int perAccount = 30}) async {
+    final recent = await Future.wait([
+      for (final a in accounts)
+        a.fetchRecent(limit: perAccount).catchError((Object e) {
+          debugPrint('Recent mail of ${a.service.label} failed: $e');
+          return <Mail>[];
+        }),
+    ]);
+    final seen = <String>{};
+    return [
+      for (final m in [...mails, ...recent.expand((l) => l)])
+        if (mailKind(m) == MailKind.important && seen.add(mailKey(m))) m,
+    ]..sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
+  }
+
   /// What gets read aloud: important first, without ads.
   List<Mail> get toRead => readOrder(mails);
 
@@ -157,13 +177,13 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   static int _importantIn(List<Mail> mails) =>
       mails.where((m) => mailKind(m) == MailKind.important).length;
 
-  /// "최근 안 읽은 메일 20건 중 중요한 메일 3건이 있어요", or without the
-  /// important part when there is none.
+  /// "최근 중요 메일 3건이 있어요", or "최근 안 읽은 메일 20건이 있어요" when
+  /// none is important. Short, so the voice home's mic doesn't cover it.
   String get recentLine => lineFor(toRead);
 
   /// [recentLine] for [mails] (the ones still to read).
   String lineFor(List<Mail> mails) => _importantIn(mails) > 0
-      ? '최근 안 읽은 메일 ${mails.length}건 중 중요한 메일 ${_importantIn(mails)}건이 있어요'
+      ? '최근 중요 메일 ${_importantIn(mails)}건이 있어요'
       : '최근 안 읽은 메일 ${mails.length}건이 있어요';
 
   /// Home's line about the mails fetched (each account's newest unread, not
