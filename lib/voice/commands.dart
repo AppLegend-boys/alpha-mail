@@ -5,17 +5,17 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import '../mail/mail.dart';
 import '../mail/search.dart';
 import '../mail/summary.dart';
-import '../screens/mail_view.dart' show isPreviousCommand, isSkipCommand, tight;
 import 'reply_draft.dart';
+import '../screens/mail_view.dart' show isPreviousCommand, isSkipCommand, tight;
 
 /// The few words the voice home takes on its own, without asking Gemma:
 /// the ones that can't wait for it, and the ones a mail going out must
 /// never hang on a model's guess.
-enum Quick { stop, next, previous, send, cancel, again }
+enum Quick { stop, next, previous, send, cancel, again, reply }
 
-/// [confirming] is the "보낼까요?" step of a spoken reply, the only time
+/// [confirming] is a spoken reply's blank being asked, the only time
 /// 보내·취소·다시 count. They count only said alone, so "4시로 보내자" or
-/// "보내 주신 거" goes to Gemma as a change instead of sending.
+/// "보내 주신 거" stays an answer.
 Quick? quickCommand(String said, {bool confirming = false}) {
   said = tight(said);
   if (_stop.hasMatch(said)) return Quick.stop;
@@ -33,6 +33,28 @@ Quick? quickCommand(String said, {bool confirming = false}) {
 /// hears the mail itself, whose text often has "답장" in it.
 bool isReplyCommand(String said) =>
     RegExp(r'^답장(해|해요|해줘|해줘요|할게|할게요|할래|할래요|하자)?[.!?]?$').hasMatch(tight(said));
+
+/// A command said over the reading. The mic can't take the phone's own voice
+/// out, so it comes back inside a longer sentence ("…읽던 말 다음 …").
+/// Said alone it is a command as ever; inside, only a word or three that the
+/// text being read doesn't contain itself, so a mail saying "다음 주" never
+/// skips itself.
+Quick? commandInEcho(String said, String spoken) {
+  Quick? of(String s) =>
+      quickCommand(s) ?? (isReplyCommand(s) ? Quick.reply : null);
+  if (of(said) case final alone?) return alone;
+  final words = said.trim().split(RegExp(r'\s+'));
+  final read = tight(spoken);
+  for (var n = 1; n <= 3; n++) {
+    for (var i = 0; i + n <= words.length; i++) {
+      final window = words.sublist(i, i + n).join();
+      if (of(window) case final q? when !read.contains(tight(window))) {
+        return q;
+      }
+    }
+  }
+  return null;
+}
 
 // Said alone, like [_bare]: the mic hears the mail read aloud, and "그만큼"
 // or "그만두기로" in it must not stop the reading.
@@ -176,22 +198,17 @@ bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
 /// Asks Gemma for a business reply to [mail] from what the user [said], in
-/// [tone] (none if null), with a `[blank]` and a question for each fact not said; or, with
-/// [previous], for that draft changed the way the user asked. [closing] is
-/// the closing line ('' for none); no name ever goes in.
+/// [tone] (none if null), with a `[blank]` and a question for each fact not
+/// said. [closing] is the closing line ('' for none); no name ever goes in.
 String replyPrompt(
   Mail mail,
   String said, {
   String? tone,
-  ReplyDraft? previous,
   String closing = '감사합니다.',
 }) {
   final text = mail.body.replaceAll(RegExp(r'(https?://|www\.)\S+'), '');
   final body = text.length > 1500 ? '${text.substring(0, 1500)}…' : text;
-  final ask = previous == null
-      ? '사용자가 답장으로 하고 싶은 말: $said\n'
-      : '지금 답장 초안:\n${previous.text}\n\n사용자가 이렇게 고쳐 달래요: $said\n'
-            '이미 채워진 값은 그대로 두고, 새 빈칸은 만들지 마세요.\n';
+  final ask = '사용자가 답장으로 하고 싶은 말: $said\n';
   final end = closing.isEmpty ? '' : ' $closing';
   final finish = closing.isEmpty
       ? '마무리 인사 줄은 쓰지 마세요'
@@ -240,6 +257,18 @@ Future<IntentAction?> judgeSaid(String said, {required bool reading}) async {
     debugPrint('Gemma could not judge "$said": $e');
     return null;
   }
+}
+
+/// Why [draft] can't be used, or null. Unparsed output (raw `===` and
+/// question lines) is never shown or read aloud.
+String? replyDraftProblem(ReplyDraft? draft) {
+  if (draft == null) return '형식이 맞지 않음';
+  if (draftProblem(draft.text) case final problem?) return problem;
+  // "[ 시간 ]" parses as 시간, which fillBlank would never find.
+  if (draft.blanks.any((b) => !draft.text.contains('[${b.label}]'))) {
+    return '빈칸 이름이 본문과 다름';
+  }
+  return null;
 }
 
 /// Why a reply draft from Gemma must not be read back (for the log), or null

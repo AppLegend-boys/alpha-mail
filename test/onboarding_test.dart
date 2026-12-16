@@ -212,6 +212,32 @@ void main() {
     );
   });
 
+  testWidgets('온보딩 말투 단계: 이미 "내 보낸 메일 말투"로 저장돼 있으면 그 칩이 선택돼 보임', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingScreen(
+          settings: const AppSettings(
+            replyTone: 'past',
+            replyToneNote: '짧고 단정함',
+          ),
+          onChanged: (_) {},
+          accounts: const [],
+          onConnect: () {},
+          onDone: () {},
+        ),
+      ),
+    );
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '내 보낸 메일 말투'),
+    );
+    expect(chip.selected, isTrue);
+  });
+
   testWidgets('설정의 답장 말투 화면: 고르면 저장, 계정이 없으면 보낸 메일 분석은 안내만', (tester) async {
     await pumpSettings(tester, const AppSettings());
     expect(find.text('선택하지 않음'), findsOneWidget);

@@ -35,6 +35,7 @@ flutter build apk --split-per-abi   # → build/app/outputs/flutter-apk/
 - 다운로더는 그룹별 콜백으로 씀. 공용 업데이트 스트림을 쓰면 다른 다운로드를 가로챔.
 - Gmail OAuth 클라이언트 ID(`lib/mail/mail_account.dart`의 `googleClientId`)를 바꾸면 리다이렉트 스킴도 같이 바꿔야 함: `ios/Runner/Info.plist`, `macos/Runner/Info.plist`, `android/app/build.gradle.kts`(`appAuthRedirectScheme`). 마이크로소프트(`microsoftClientId`)의 리다이렉트 `com.applegend.alphamail://oauthredirect`는 `ios/Runner/Info.plist`와 `AndroidManifest.xml`의 `RedirectUriReceiverActivity`에 있음.
 - iOS 최소 버전 16 (flutter_gemma 요구 사항).
+- 기기에 올릴 때는 `flutter run`만 씀. `flutter install`은 기존 앱을 지우고 설치해서 계정·설정·받은 모델(약 3GB)이 모두 사라짐 (2026-12-16 겪음).
 
 ## 작업 기록
 - 하루 작업은 `TIMELINE.md` 맨 위에 날짜별로 적음 (최신순, 결정은 **결정:**으로 표시).

@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../mail/bundle.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
+import '../mail/profile.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
 import '../voice/speech.dart';
@@ -16,6 +17,7 @@ import '../voice/tts.dart';
 import '../widgets.dart';
 import 'compose.dart';
 import 'help.dart';
+import 'settings.dart';
 
 /// 03 — reads one unread mail aloud, with a waveform while it plays.
 /// Whether [said] asks to skip to the next mail. Only a bare "다음" counts:
@@ -53,7 +55,11 @@ class BriefingScreen extends StatefulWidget {
     this.autoRead = true,
     this.speech,
     this.onAllRead,
+    this.settings,
   });
+
+  /// For a spoken reply Gemma writes up; null keeps the dictation as said.
+  final AppSettings? settings;
 
   /// The recogniser, for replying by voice; null hides the mic.
   final Recognizer? speech;
@@ -350,9 +356,9 @@ class _BriefingScreenState extends State<BriefingScreen>
     // for one-word commands, not for longer ones.
     s.clear();
     if (!_auto) return;
-    final quick = quickCommand(said);
+    final quick = commandInEcho(said, _reader.spokenText);
+    if (quick == Quick.reply) return _voiceReply();
     if (quick != null) return _obey(quick);
-    if (isReplyCommand(said)) return _voiceReply();
     // Not a plain command: Gemma guesses what a mis-heard sentence meant.
     if (_judging) return;
     _judging = true;
@@ -409,8 +415,10 @@ class _BriefingScreenState extends State<BriefingScreen>
         _reader.speak('안 읽은 메일을 다 읽었어요.');
         return;
       }
-      _reader.speak('안 읽은 메일을 다 읽었어요.').whenComplete(() {
-        if (!mounted) return;
+      _reader.speak('안 읽은 메일을 다 읽었어요.').then((problem) {
+        // Cut (the user opened a reply meanwhile) or covered: stay put.
+        if (!mounted || problem == Reader.cut) return;
+        if (ModalRoute.of(context)?.isCurrent != true) return;
         onAllRead();
         Navigator.of(context).pop();
       });
@@ -467,6 +475,11 @@ class _BriefingScreenState extends State<BriefingScreen>
           from: [...widget.from, '메일 내용'],
           speech: widget.speech,
           byVoice: byVoice,
+          settings: widget.settings,
+          signature: switch (widget.settings) {
+            final s? => signatureOf(s),
+            null => '',
+          },
         ),
       ),
     );
@@ -817,7 +830,16 @@ class _MailHtmlState extends State<_MailHtml> {
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setNavigationDelegate(
       NavigationDelegate(
-        onPageFinished: (_) => _measure(),
+        // shortcut: images still loading after this can widen the page, so
+        // it is measured again twice; a load listener would need a script.
+        onPageFinished: (_) {
+          _measure();
+          for (final s in const [1, 3]) {
+            Future.delayed(Duration(seconds: s), () {
+              if (mounted) _measure();
+            });
+          }
+        },
         onNavigationRequest: (request) {
           if (!request.url.startsWith('http')) {
             return NavigationDecision.navigate;
@@ -842,9 +864,11 @@ class _MailHtmlState extends State<_MailHtml> {
   // Newsletters laid out at a fixed width (often 600–700px) ran off the
   // right edge; shrink those to the screen width, as mail apps do. The
   // widest element counts too: a mail's own overflow:hidden box hid its
-  // table from scrollWidth. 16 is the body's right padding.
+  // table from scrollWidth. 16 is the body's right padding. Undoes an
+  // earlier fit first, since it runs again once late images widen the page.
   static const _fitAndMeasure =
-      '(function(){var b=document.body,w=window.innerWidth,s=b.scrollWidth;'
+      "(function(){var b=document.body;b.style.transform='';b.style.width='';"
+      'var w=window.innerWidth,s=b.scrollWidth;'
       "document.querySelectorAll('body *').forEach(function(e){"
       'var r=Math.ceil(e.getBoundingClientRect().right)+16;if(r>s)s=r;});'
       'if(s<=w+1)return b.scrollHeight;var k=w/s;'

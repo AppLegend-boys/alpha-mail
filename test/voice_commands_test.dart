@@ -4,6 +4,37 @@ import 'package:alpha_mail/voice/commands.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('commandInEcho: 낭독 소리가 섞여 들어온 문장 속 명령', () {
+    const spoken = '안녕하세요. 내일 회의 자료를 보내 드립니다. 확인 부탁드립니다.';
+
+    test('혼자 말한 명령은 그대로 통함', () {
+      expect(commandInEcho('그만', spoken), Quick.stop);
+      expect(commandInEcho('다음', spoken), Quick.next);
+      expect(commandInEcho('이전', spoken), Quick.previous);
+      expect(commandInEcho('답장해 줘', spoken), Quick.reply);
+    });
+
+    test('읽던 말 뒤·앞·가운데에 붙어 들어와도 통함', () {
+      expect(commandInEcho('내일 회의 자료를 보내 드립니다 그만', spoken), Quick.stop);
+      expect(commandInEcho('다음 확인 부탁드립니다', spoken), Quick.next);
+      expect(commandInEcho('자료를 보내 답장해 줘 드립니다', spoken), Quick.reply);
+      expect(commandInEcho('내일 회 의 자료 그 만', spoken), Quick.stop);
+    });
+
+    test('읽는 글에 그 낱말이 있으면 섞인 문장은 명령이 아님', () {
+      const withWord = '다음 주 월요일까지 확인 부탁드립니다. 그만큼 급합니다.';
+      expect(commandInEcho('다음 주 월요일까지 확인 부탁드립니다', withWord), isNull);
+      expect(commandInEcho('그만큼 급합니다', withWord), isNull);
+      // Said alone it still counts.
+      expect(commandInEcho('다음', withWord), Quick.next);
+    });
+
+    test('명령이 없으면 null', () {
+      expect(commandInEcho('내일 회의 자료를 보내 드립니다', spoken), isNull);
+      expect(commandInEcho('', spoken), isNull);
+    });
+  });
+
   test(
     '"답장" is a reply command only said alone, not inside the mail read aloud',
     () {

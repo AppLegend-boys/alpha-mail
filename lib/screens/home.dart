@@ -368,6 +368,7 @@ class _HomeScreenState extends State<HomeScreen> {
     onRead: _inbox.markRead,
     onOpenAll: (only) => _openFolder(MailFolder.all, only: only),
     speech: _speech,
+    settings: _settings,
   );
 
   void _openCompose() {
@@ -423,7 +424,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// The mic: asks aloud whether to read the unread mail, then listens for
   /// the answer. Tapping again stops either step.
-  Future<void> _talk() async {
+  Future<void> _talk({bool more = false}) async {
+    // The mic tapped fresh asks about the unread mail as it is now, not
+    // about a follow-up that was left unanswered.
+    if (!more) _followUp = null;
     final reader = Reader.instance;
     if (_speech.listening) return _speech.toggleListening();
     if (_asking) {
@@ -468,10 +472,34 @@ class _HomeScreenState extends State<HomeScreen> {
       ? '${_inbox.recentLine}. 읽어드릴까요?'
       : '${_inbox.lineFor(_followUp!)}. 이어서 읽어드릴까요?';
 
+  /// Every mail read or offered since the mic last asked fresh, so a skipped
+  /// one (still unread on the server) isn't asked about again.
+  final _offered = <String>{};
+
+  /// Reads [mails] on the mail screen for the voice home; true when the
+  /// last one was read through.
+  Future<bool> _brief(List<Mail> mails) async {
+    var allRead = false;
+    await _push(
+      BriefingScreen(
+        from: [homeLabel],
+        mails: mails,
+        onRead: _inbox.markRead,
+        speech: _speech,
+        settings: _settings,
+        onAllRead: () => allRead = true,
+      ),
+    );
+    return allRead;
+  }
+
   Future<void> _openBriefing() async {
-    final mails = _followUp ?? _inbox.toRead;
-    _followUp = null;
     if (_opening) return;
+    final mails = _followUp ?? _inbox.toRead;
+    // A fresh start forgets the earlier batches.
+    if (_followUp == null) _offered.clear();
+    _offered.addAll(mails.map(mailKey));
+    _followUp = null;
     _opening = true;
     var allRead = false;
     try {
@@ -487,6 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
           mails: mails,
           onRead: _inbox.markRead,
           speech: _speech,
+          settings: _settings,
           onAllRead: _inbox.accounts.isEmpty ? null : () => allRead = true,
         ),
       );
@@ -494,22 +523,21 @@ class _HomeScreenState extends State<HomeScreen> {
       _opening = false;
     }
     if (mounted) _speech.clear();
-    if (allRead && mounted) await _askMore(mails);
+    if (allRead && mounted) await _askMore();
   }
 
   /// After a batch: fetches the inbox again and, if unread mail is left that
   /// the batch didn't cover (skipped ones stay unread), asks about it.
-  Future<void> _askMore(List<Mail> read) async {
+  Future<void> _askMore() async {
     await _inbox.refresh();
     if (!mounted) return;
-    final done = {for (final m in read) mailKey(m)};
     final fresh = [
       for (final m in _inbox.toRead)
-        if (!done.contains(mailKey(m))) m,
+        if (!_offered.contains(mailKey(m))) m,
     ];
     if (fresh.isEmpty) return;
     _followUp = fresh;
-    await _talk();
+    await _talk(more: true);
   }
 
   /// Unread mail across accounts: the server's count, or the example mails'.
@@ -1062,25 +1090,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           : onMic,
                       onOpenMail: _openMail,
                       onCompose: _openCompose,
-                      onReply: (mail) => _push(
-                        ComposeScreen(
-                          from: [homeLabel],
-                          mail: mail,
-                          accounts: _inbox.accounts,
-                          speech: _speech,
-                        ),
-                      ),
-                      onReplyDraft: (mail, draft, blanks) => _push(
-                        ComposeScreen(
-                          from: [homeLabel],
-                          mail: mail.withDraft(draft),
-                          accounts: _inbox.accounts,
-                          speech: _speech,
-                          blanks: blanks,
-                          signature: signatureOf(_settings),
-                        ),
-                      ),
-                      settings: _settings,
+                      onBrief: _brief,
                       onSaveSettings: _saveSettings,
                       onSettings: _openSettings,
                       onConnect: _openConnect,

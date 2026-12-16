@@ -3,17 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../mail/bundle.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/mail_inbox.dart';
-import '../mail/profile.dart';
 import '../mail/search.dart';
 import '../mail/summary.dart';
-import '../mail/tone.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
-import '../voice/reply_draft.dart';
 import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
@@ -26,19 +22,11 @@ enum VoiceStep {
   idle,
   asking,
   listening,
+  // The mail screen is open over this one, reading.
   reading,
-  // A sender's mails told as one: "하나하나 요약해 드릴까요?".
-  bundle,
   waiting,
   done,
   failed,
-  // A spoken reply: what to say, Gemma writing it, each blank asked,
-  // "보낼까요?", sending.
-  dictating,
-  drafting,
-  filling,
-  confirming,
-  sending,
 }
 
 /// The pill's two lines. [again] is listening after a miss, [checking]
@@ -48,8 +36,6 @@ enum VoiceStep {
   bool paused = false,
   bool again = false,
   bool checking = false,
-  int index = 0,
-  Mail? mail,
 }) => paused
     ? ('멈췄어요', '눌러서 이어 듣기')
     : switch (step) {
@@ -57,16 +43,7 @@ enum VoiceStep {
         VoiceStep.listening when checking => ('확인하고 있어요', '잠시만요'),
         VoiceStep.listening when again => ('다시 듣고 있어요', '조용한 곳에서 조금 크게'),
         VoiceStep.listening => ('듣고 있어요', '“지메일부터 읽어 줘”처럼'),
-        VoiceStep.reading => (
-          '${index + 1}번째 메일 읽는 중',
-          mail == null ? '“다음” 하면 넘겨요' : '${mail.from}, ${mail.subject}',
-        ),
-        VoiceStep.bundle => ('하나씩 들을까요?', '“네” 또는 “아니요”'),
-        VoiceStep.dictating => ('듣고 있어요', '말을 마치면 잠깐 기다려 주세요'),
-        VoiceStep.drafting => ('답장 쓰는 중', '잠시만요'),
-        VoiceStep.filling => ('빈칸 채우는 중', '“몰라” 하면 작성 화면으로'),
-        VoiceStep.confirming => ('보낼까요?', '“보내”, “다시”, “취소”'),
-        VoiceStep.sending => ('보내는 중', '잠시만요'),
+        VoiceStep.reading => ('메일 읽는 중', '메일 화면에서 읽고 있어요'),
         VoiceStep.done => ('다 읽었어요', '눌러서 다시 말하기'),
         VoiceStep.failed => ('연결을 기다려요', '눌러서 다시 시도'),
         VoiceStep.waiting || VoiceStep.idle => ('눌러서 말하기', '“지메일부터 읽어 줘”처럼'),
@@ -87,9 +64,7 @@ class VoiceHome extends StatefulWidget {
     required this.onDownload,
     required this.onOpenMail,
     required this.onCompose,
-    required this.onReply,
-    required this.onReplyDraft,
-    required this.settings,
+    required this.onBrief,
     required this.onSaveSettings,
     required this.onSettings,
     required this.onConnect,
@@ -112,14 +87,10 @@ class VoiceHome extends StatefulWidget {
   final VoidCallback? onDownload;
   final VoidCallback onOpenMail;
   final VoidCallback onCompose;
-  final void Function(Mail) onReply;
 
-  /// Opens compose with a drafted reply and the blanks left in it.
-  final void Function(Mail mail, String draft, List<String> blanks)
-  onReplyDraft;
-
-  /// For the reply tone, asked and saved the first time a reply is drafted.
-  final AppSettings settings;
+  /// Reads [mails] one by one on the mail screen, as touch mode does; true
+  /// once the last one was read through.
+  final Future<bool> Function(List<Mail> mails) onBrief;
   final ValueChanged<AppSettings> onSaveSettings;
   final VoidCallback onSettings;
   final VoidCallback onConnect;
@@ -130,15 +101,12 @@ class VoiceHome extends StatefulWidget {
 
 /// One line of the chat.
 class _Line {
-  const _Line(this.text, {this.mine = false, this.miss = false, this.mail});
+  const _Line(this.text, {this.mine = false, this.miss = false});
   final String text;
   final bool mine;
 
   /// Nothing was heard: an outlined bubble on the user's side.
   final bool miss;
-
-  /// A mail being read, shown as a card.
-  final Mail? mail;
 }
 
 class _VoiceHomeState extends State<VoiceHome> {
@@ -148,20 +116,6 @@ class _VoiceHomeState extends State<VoiceHome> {
   VoiceStep _step = VoiceStep.idle;
   bool _paused = false;
   int _misses = 0;
-
-  /// The unread mail as it was when reading began; reading marks them read,
-  /// which takes them off the inbox's list.
-  List<Mail> _mails = const [];
-  int _index = 0;
-
-  /// Bundles in [_mails] not yet answered about, by their first mail.
-  Map<Mail, List<Mail>> _bundles = {};
-
-  /// The bundle asked about, whether its answer is being listened for, and
-  /// how many answers made no sense.
-  List<Mail> _group = const [];
-  bool _answering = false;
-  int _unclear = 0;
 
   /// Every unread mail when this conversation first started reading, for
   /// "처음부터" after some were read and left the inbox's list.
@@ -173,6 +127,10 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// The next unread mails, fetched once the last batch was read and asked
   /// about ("이어서 읽어드릴까요?"); read by [_startReading].
   List<Mail>? _followUp;
+
+  /// Every mail this conversation read or offered, so a skipped one (still
+  /// unread on the server) isn't asked about again in a later batch.
+  final _offered = <String>{};
 
   // shortcut: Gemma sees only this many mails, which keeps its wait near a
   // second; raise it if people with full inboxes ask for older ones.
@@ -189,18 +147,6 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// one is dropped. Not [_run]: that moves on with every mail read.
   int _talk = 0;
 
-  /// The mail being answered, and Gemma's reply to it.
-  Mail? _replyTo;
-  String _draftText = '';
-
-  /// What came along with "답장해 줘".
-  String? _content;
-
-  /// Blanks of the draft still to ask, in order, and how many answers to
-  /// the one asked now made no sense.
-  List<Blank> _blanks = const [];
-  int _blankMisses = 0;
-
   /// The latest sentence sent to Gemma; older answers still queued are
   /// dropped.
   int _thought = 0;
@@ -208,8 +154,6 @@ class _VoiceHomeState extends State<VoiceHome> {
   /// Bumped by every new step, pause and reset, so an older step still
   /// waiting on speech or the network stops there.
   int _run = 0;
-  String? _lastFrom;
-  int _streak = 0;
 
   /// Gives up listening after a stretch of silence.
   Timer? _silence;
@@ -245,8 +189,8 @@ class _VoiceHomeState extends State<VoiceHome> {
     super.dispose();
   }
 
-  void _say(String text, {Mail? mail, bool mine = false, bool miss = false}) {
-    _lines.add(_Line(text, mail: mail, mine: mine, miss: miss));
+  void _say(String text, {bool mine = false, bool miss = false}) {
+    _lines.add(_Line(text, mine: mine, miss: miss));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(
@@ -271,6 +215,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _all = const [];
     _found = null;
     _followUp = null;
+    _offered.clear();
     _reader.stop();
     _stopMic();
     setState(() {
@@ -385,114 +330,26 @@ class _VoiceHomeState extends State<VoiceHome> {
 
   void _onSpeech() {
     final said = _s.heard.trim();
-    if (said.isEmpty) {
-      // Still being written down: the reply isn't over yet.
-      if (_step == VoiceStep.dictating) _waitForReply(_replyPause);
-      if (_step == VoiceStep.filling && _s.listening && !_paused) {
-        _waitForAnswer(_replyPause);
-      }
-      return;
-    }
-    if (_step == VoiceStep.dictating) {
-      if (quickCommand(said) == Quick.stop) return _quit();
-      // Sentences add up in [heard] until a pause ends the reply.
-      return _waitForReply(_replyPause);
-    }
-    if (_step == VoiceStep.filling) {
-      if (!_s.listening || _paused) return;
-      // A bare "보내" or "다시" here is dropped: it must not send a draft
-      // with a blank, nor be written into it as the answer.
-      return switch (quickCommand(said, confirming: true)) {
-        Quick.stop => _quit(),
-        Quick.cancel => _cancelReply(),
-        Quick.send || Quick.again => _s.clear(),
-        _ => _waitForAnswer(_replyPause),
-      };
-    }
-    if (_step == VoiceStep.confirming) {
-      if (!_s.listening || _paused) return;
-      setState(() => _say(said, mine: true));
-      switch (quickCommand(said, confirming: true)) {
-        case Quick.send:
-          _sendReply();
-        case Quick.cancel:
-          _cancelReply();
-        case Quick.again:
-          _startReply();
-        case Quick.stop:
-          _quit();
-        case _:
-          _draft(said, previous: _draftText);
-      }
-      return;
-    }
-    if (_step == VoiceStep.bundle) {
-      if (_paused) return;
-      _s.clear();
-      final quick = quickCommand(said);
-      // "그만" leaves the bundle unread.
-      if (quick == Quick.stop) return _quit();
-      // While it talks the mic may hear the app, so only "다음" counts.
-      if (!_answering) {
-        if (quick == Quick.next) _skipBundle();
-        return;
-      }
-      setState(() => _say(said, mine: true));
-      switch (bundleAnswer(said)) {
-        case true:
-          _openBundle();
-        case false:
-          _skipBundle();
-        case null:
-          // Twice unclear is noise, not a "no": leave it unread.
-          ++_unclear > 1 ? _passBundle() : _askAgain();
-      }
-      return;
-    }
-    if (_step == VoiceStep.reading) {
-      // shortcut: each sentence is judged alone and then dropped; good enough
-      // for one-word commands, not for longer ones.
-      _s.clear();
-      switch (quickCommand(said)) {
-        case Quick.stop:
-          _quit();
-        case Quick.next:
-          _reader.stop();
-          _next();
-        case Quick.previous:
-          _reader.stop();
-          _previous();
-        case _:
-          if (isReplyCommand(said)) {
-            // Gemma writes the draft; without it the reply screen opens.
-            _gemma ? _startReply() : _reply();
-          } else if (_gemma) {
-            // Talking over the mail without the model: nothing to judge it.
-            _think(said, reading: true);
-          }
-      }
-      return;
-    }
+    if (said.isEmpty) return;
     if (_step != VoiceStep.listening || _paused || _thinking) return;
     setState(() => _say(said, mine: true));
     if (quickCommand(said) == Quick.stop) return _quit();
     if (_gemma) {
-      _think(said, reading: false);
+      _think(said);
     } else {
       // Without the model the question is only "읽어드릴까요?".
       isLaterCommand(said) ? _quit() : _startReading();
     }
   }
 
-  /// Asks Gemma what [said] wants and does it. While [reading] the mail
-  /// goes on meanwhile, and anything it doesn't take is let go.
-  Future<void> _think(String said, {required bool reading}) async {
+  /// Asks Gemma what [said] wants and does it.
+  Future<void> _think(String said) async {
     final talk = _talk;
     final thought = ++_thought;
     // Set before the mic stops: the same sentence comes in twice (heard,
     // then partial cleared) and must be judged once.
     setState(() => _thinking = true);
-    if (!reading) await _stopMic();
+    await _stopMic();
     if (!mounted) return;
     VoiceIntent? intent;
     // After a search "두 번째 읽어 줘" picks from what it found.
@@ -513,7 +370,7 @@ class _VoiceHomeState extends State<VoiceHome> {
             mails: listed,
             // Found mails may be read already, but were asked for.
             unread: found?.length ?? unread.length,
-            reading: reading,
+            reading: false,
             now: DateTime.now(),
             senders: {
               for (final m in listed) m.from.replaceAll(RegExp(r'에게$'), ''),
@@ -537,25 +394,18 @@ class _VoiceHomeState extends State<VoiceHome> {
           final picked? => pickMails(listed, picked),
           null => found,
         });
-      case IntentAction.reply:
-        if (reading) _startReply(content: intent!.content);
       case IntentAction.stop:
-        if (reading) _quit();
-      case IntentAction.next:
-        if (reading) {
-          _reader.stop();
-          _next();
-        }
-      case IntentAction.previous:
-        if (reading) {
-          _reader.stop();
-          _previous();
-        }
+        _quit();
       case IntentAction.search:
         final q = intent!.query;
         q == null ? _askWhat() : _search(q);
-      case IntentAction.none || null:
-        if (!reading) _missed(heard: true);
+      // Reading-only answers (다음·이전·답장) mean nothing before reading.
+      case IntentAction.reply ||
+          IntentAction.next ||
+          IntentAction.previous ||
+          IntentAction.none ||
+          null:
+        _missed(heard: true);
     }
   }
 
@@ -624,216 +474,45 @@ class _VoiceHomeState extends State<VoiceHome> {
     _reader.speak('알겠어요. 필요하면 다시 불러 주세요.');
   }
 
-  /// Reads the unread mail, or the ones Gemma [picked].
-  void _startReading([List<Mail>? picked]) {
+  /// Reads the unread mail, or the ones Gemma [picked], on the mail screen
+  /// as touch mode does; back here once it's closed.
+  Future<void> _startReading([List<Mail>? picked]) async {
     if (_all.isEmpty) _all = widget.inbox.toRead;
     final mails = picked ?? _followUp ?? widget.inbox.toRead;
     _followUp = null;
-    if (mails.isEmpty) {
-      _nothing(reading: _step == VoiceStep.reading);
-      return;
-    }
-    // Asked for by name, they're read as asked, not folded.
-    final units = picked == null
-        ? bundle(mails)
-        : [
-            for (final m in mails) [m],
-          ];
-    _mails = [for (final unit in units) ...unit];
-    _bundles = {
-      for (final unit in units)
-        if (unit.length > 1) unit.first: unit,
-    };
-    _index = 0;
+    if (mails.isEmpty) return _nothing();
+    _offered.addAll(mails.map(mailKey));
+    final run = ++_run;
     _misses = 0;
-    _readMail();
+    // Not idle while the mail screen covers this one: a new autoAsks would
+    // start the mic underneath it.
+    setState(() => _step = VoiceStep.reading);
+    _reader.stop();
+    await _stopMic();
+    if (!mounted || run != _run) return;
+    final allRead = await widget.onBrief(mails);
+    if (!mounted || run != _run) return;
+    allRead ? _finish() : _reset();
   }
 
-  /// Nothing matched what was asked: says so, then goes back to the mail
-  /// being read, or listens again.
-  Future<void> _nothing({required bool reading}) async {
+  /// Nothing matched what was asked: says so and listens again.
+  Future<void> _nothing() async {
     final run = ++_run;
     const text = '말씀하신 메일이 없어요.';
     setState(() => _say(text));
     await _stopMic();
     await _reader.speak(text);
     if (!mounted || run != _run) return;
-    reading ? _readMail() : _listen(run);
+    _listen(run);
   }
 
-  /// How many mails in a row came from this sender changes the wording.
-  String _intro(Mail mail, bool next) {
-    _streak = next && _lastFrom == mail.from ? _streak + 1 : 0;
-    _lastFrom = mail.from;
-    return spokenIntro(
-      mail.from,
-      mail.subject,
-      streak: _streak,
-      date: mail.date,
-    );
-  }
-
-  /// Reads who and what, then the summary once it's written (the whole
-  /// body when the summary model isn't downloaded or fails).
-  Future<void> _readMail({bool next = false}) async {
-    if (_bundles[_mails[_index]] case final group?) return _askBundle(group);
-    final run = ++_run;
-    var mail = _mails[_index];
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.reading;
-      if (_lines.lastOrNull?.mail != mail) _say('', mail: mail);
-    });
-    await _stopMic();
-    markRead(mail, widget.inbox.markRead);
-    _hearCommands(run);
-    if (mail.partial) {
-      // A failed fetch keeps the text, so it can still be read aloud.
-      mail = await mail.account!.fetchWhole(mail).catchError((Object e) {
-        debugPrint('fetch for reading failed: $e');
-        return mail;
-      });
-    }
-    if (!mounted || run != _run) return;
-    final summarizer = Summarizer.instance;
-    final rest = await summarizer.installed
-        ? summarizer
-              .summarize(mail)
-              .last
-              .then(
-                (summary) => '요약입니다. $summary',
-                onError: (Object e) => spokenBody(mail.body),
-              )
-        : Future.value(spokenBody(mail.body));
-    if (!mounted || run != _run) return;
-    final problem = await _reader.speak(
-      // Not "다음 메일": the mic listening for "다음" would hear it.
-      '${next ? '이어서 읽을게요.\n' : ''}${_intro(mail, next)}',
-      then: rest,
-    );
-    if (!mounted || run != _run || problem == Reader.cut) return;
-    if (problem != null) {
-      showProblem(context, problem);
-      return _pause();
-    }
-    _next();
-  }
-
-  /// Tells [group] as one and asks whether to go through it.
-  Future<void> _askBundle(List<Mail> group) async {
-    final run = ++_run;
-    _group = group;
-    _answering = false;
-    _unclear = 0;
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.bundle;
-    });
-    await _stopMic();
-    _hearCommands(run);
-    final text = '${await bundleSpeech(group)} 하나하나 요약해 드릴까요?';
-    if (!mounted || run != _run) return;
-    setState(() => _say(text));
-    final problem = await _reader.speak(text);
-    if (!mounted || run != _run || problem == Reader.cut) return;
-    // None of it was heard, so silence must not mark anything read.
-    if (problem != null) {
-      showProblem(context, problem);
-      return _pause();
-    }
-    await _hearAnswer(run);
-  }
-
-  Future<void> _hearAnswer(int run) async {
-    await _stopMic();
-    await _s.toggleListening();
-    // No mic: silence would mean nothing, so the buttons wait.
-    if (!mounted || run != _run || !_s.listening) return;
-    _answering = true;
-    _onQuiet(const Duration(seconds: 8), VoiceStep.bundle, () {
-      // Behind another screen or app (a call), quiet isn't an answer.
-      if (_inFront) _skipBundle();
-    });
-  }
-
-  bool get _inFront =>
-      ModalRoute.of(context)?.isCurrent != false &&
-      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-
-  Future<void> _askAgain() async {
-    final run = ++_run;
-    _answering = false;
-    _silence?.cancel();
-    const text = '네 또는 아니요로 말씀해 주세요.';
-    setState(() => _say(text));
-    await _stopMic();
-    await _reader.speak(text);
-    if (!mounted || run != _run) return;
-    await _hearAnswer(run);
-  }
-
-  /// "네": each of the bundle in turn, marked read as it's read.
-  void _openBundle() {
-    _answering = false;
-    _silence?.cancel();
-    _reader.stop();
-    _bundles.remove(_group.first);
-    _readMail();
-  }
-
-  /// "아니요" or silence: the whole bundle is read, and on to what follows.
-  void _skipBundle() {
-    markAllRead(_group, widget.inbox.markRead);
-    _passBundle();
-  }
-
-  /// On past the bundle, leaving it as it is.
-  void _passBundle() {
-    _answering = false;
-    _silence?.cancel();
-    _reader.stop();
-    _bundles.remove(_group.first);
-    _index += _group.length - 1;
-    _next();
-  }
-
-  /// While reading, listens for "다음" and "그만", with the phone's own
-  /// voice filtered out. Only with mic permission already given.
-  Future<void> _hearCommands(int run) async {
-    if (!_s.loaded || _s.listening || !await _s.micAllowed) return;
-    if (!mounted || run != _run) return;
-    await _s.toggleListening(echoCancel: true);
-  }
-
-  void _next() {
-    if (_index == _mails.length - 1) {
-      _finish();
-      return;
-    }
-    _index++;
-    _readMail(next: true);
-  }
-
-  /// The mail before this one, or this one again from the start.
-  void _previous() {
-    if (_index > 0) _index--;
-    // Not next: going back is no run of one sender, nor "이어서".
-    _readMail();
-  }
-
-  /// The batch is read: fetches the inbox again and, if unread mail is left
-  /// that this conversation hasn't offered, asks about it too.
+  /// The batch is read (the mail screen said so): fetches the inbox again
+  /// and, if unread mail is left that this conversation hasn't offered,
+  /// asks about it too.
   Future<void> _finish() async {
     final run = ++_run;
-    final text = '${_mails.length}건을 모두 읽었어요.';
-    setState(() {
-      _step = VoiceStep.done;
-      _say(text);
-    });
-    await _stopMic();
-    final fetching = _fresh();
-    await _reader.speak(text);
-    final fresh = await fetching;
+    setState(() => _step = VoiceStep.done);
+    final fresh = await _fresh();
     if (!mounted || run != _run) return;
     if (fresh.isEmpty) {
       const end = '더 읽을 새 메일은 없어요.';
@@ -850,10 +529,9 @@ class _VoiceHomeState extends State<VoiceHome> {
   Future<List<Mail>> _fresh() async {
     if (widget.inbox.accounts.isEmpty) return const [];
     await widget.inbox.refresh();
-    final done = {for (final m in _mails) mailKey(m)};
     return [
       for (final m in widget.inbox.toRead)
-        if (!done.contains(mailKey(m))) m,
+        if (!_offered.contains(mailKey(m))) m,
     ];
   }
 
@@ -864,13 +542,7 @@ class _VoiceHomeState extends State<VoiceHome> {
     _stopMic();
   }
 
-  void _resume() => switch (_step) {
-    VoiceStep.reading || VoiceStep.bundle => _readMail(),
-    VoiceStep.dictating => _startReply(),
-    VoiceStep.filling => _askBlank(),
-    VoiceStep.confirming => _readDraft(),
-    _ => _ask(),
-  };
+  void _resume() => _ask();
 
   void _tapMic() {
     if (_s.loaded) {
@@ -891,7 +563,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       case VoiceStep.waiting:
         _misses = 0;
         _listen(++_run);
-      case VoiceStep.drafting || VoiceStep.sending:
+      case VoiceStep.reading:
         break;
       case _:
         _paused ? _resume() : _pause();
@@ -903,321 +575,6 @@ class _VoiceHomeState extends State<VoiceHome> {
     if (!mounted) return;
     _reset();
     _ask();
-  }
-
-  Future<void> _reply() async {
-    _pause();
-    widget.onReply(_mails[_index]);
-  }
-
-  /// The quiet that ends a spoken reply; [Recognizer] already cuts a
-  /// sentence at 0.6 s, so pauses inside the reply stay in it.
-  static const _replyPause = Duration(seconds: 2);
-
-  /// "답장해 줘" for the mail being read, with what to say if it came
-  /// along ("괜찮다고 보내자"). Only with Gemma, which writes it.
-  Future<void> _startReply({String? content}) async {
-    final run = ++_run;
-    final mail = _mails[_index];
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.asking;
-    });
-    _reader.stop();
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    if (mail.account == null || mail.address.isEmpty) {
-      return _sayThenNext('예시 메일에는 답장할 수 없어요.', run);
-    }
-    _replyTo = mail;
-    _misses = 0;
-    _content = content;
-    await _goOnReply(run);
-  }
-
-  Future<void> _goOnReply(int run) async {
-    if (_content case final content?) return _draft(content);
-    await _askReply(run, '뭐라고 보낼까요?');
-  }
-
-  Future<void> _askReply(int run, String question) async {
-    setState(() => _say(question));
-    await _reader.speak(question);
-    if (!mounted || run != _run) return;
-    await _s.toggleListening();
-    if (!mounted || run != _run || !_s.listening) return;
-    setState(() => _step = VoiceStep.dictating);
-    _waitForReply(const Duration(seconds: 8));
-  }
-
-  void _waitForReply(Duration wait) => _onQuiet(wait, VoiceStep.dictating, () {
-    final said = _s.heard.trim();
-    if (said.isNotEmpty) {
-      _draft(said);
-    } else if (++_misses < 2) {
-      final run = ++_run;
-      _stopMic().then((_) => _askReply(run, '잘 들리지 않았어요. 뭐라고 보낼까요?'));
-    } else {
-      _sayThenNext('답장은 그만둘게요.', ++_run);
-    }
-  }, more: _replyPause);
-
-  /// Gemma writes the reply from [said], or changes [previous] the way
-  /// [said] asks; then its blanks are asked, or it's read back.
-  Future<void> _draft(String said, {String? previous}) async {
-    final run = ++_run;
-    setState(() {
-      _step = VoiceStep.drafting;
-      if (previous == null) _say(said, mine: true);
-    });
-    await _stopMic();
-    ReplyDraft? draft;
-    // A second try with the same prompt: a bad first draft is often a fluke.
-    for (var i = 0; i < 2; i++) {
-      if (!mounted || run != _run) return;
-      try {
-        final raw = await Summarizer.instance.complete(
-          replyPrompt(
-            _replyTo!,
-            said,
-            tone: toneFor(widget.settings),
-            closing: closingPhrase(widget.settings.closing),
-            previous: previous == null
-                ? null
-                : ReplyDraft(text: previous, blanks: const []),
-          ),
-        );
-        draft = parseReplyDraft(raw.replaceAll('\r\n', '\n'));
-      } catch (e) {
-        debugPrint('Gemma could not write the reply: $e');
-        draft = null;
-      }
-      final problem = _draftRefused(draft, changing: previous != null);
-      if (problem == null) break;
-      debugPrint('Reply draft rejected: $problem');
-      draft = null;
-    }
-    if (!mounted || run != _run) return;
-    if (draft == null) {
-      _misses = 0;
-      if (previous != null) {
-        setState(() => _say('고치지 못했어요.'));
-        await _stopMic();
-        await _reader.speak('고치지 못했어요.');
-        if (!mounted || run != _run) return;
-        return _readDraft();
-      }
-      const notice = '초안을 못 썼어요. 답장은 작성 화면에서 해 주세요.';
-      setState(() => _say(notice));
-      await _stopMic();
-      await _reader.speak(notice);
-      if (!mounted || run != _run) return;
-      // Back from compose the pill must work: idle -> _tapMic -> _ask().
-      _run++;
-      setState(() => _step = VoiceStep.idle);
-      // What was said goes along, so it isn't lost.
-      return said.trim().isEmpty
-          ? widget.onReply(_replyTo!)
-          : widget.onReplyDraft(_replyTo!, said.trim(), const []);
-    }
-    _draftText = draft.text;
-    _blanks = draft.blanks;
-    setState(() => _say(_draftText));
-    if (_blanks.isEmpty) return _readDraft();
-    if (_blanks.length > 3) return _handOver('빈칸이 많아서 작성 화면에서 채워 주세요.');
-    _askBlank(first: true);
-  }
-
-  /// Why [draft] can't be used, or null. Unparsed output (raw `===` and
-  /// question lines) is never read aloud, and a change may add no blank.
-  String? _draftRefused(ReplyDraft? draft, {required bool changing}) {
-    if (draft == null) return '형식이 맞지 않음';
-    if (draftProblem(draft.text) case final problem?) return problem;
-    if (changing && hasBlank(draft.text)) return '고치다 빈칸이 생김';
-    // "[ 시간 ]" parses as 시간, which fillBlank would never find.
-    if (draft.blanks.any((b) => !draft.text.contains('[${b.label}]'))) {
-      return '빈칸 이름이 본문과 다름';
-    }
-    return null;
-  }
-
-  /// Asks the first blank left, the mic off while it speaks.
-  Future<void> _askBlank({bool first = false, bool again = false}) async {
-    final run = ++_run;
-    if (!again) _blankMisses = 0;
-    final question = _blanks.first.question;
-    final text = first
-        ? '초안을 작성했어요. $question'
-        : again
-        ? '잘 들리지 않았어요. $question'
-        : question;
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.filling;
-      _say(text);
-    });
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    final problem = await _reader.speak(text);
-    if (!mounted || run != _run) return;
-    if (problem != null && problem != Reader.cut) showProblem(context, problem);
-    await _s.toggleListening();
-    if (!mounted || run != _run || !_s.listening) return;
-    _waitForAnswer(const Duration(seconds: 8));
-  }
-
-  void _waitForAnswer(Duration wait) =>
-      _onQuiet(wait, VoiceStep.filling, _takeAnswer, more: _replyPause);
-
-  /// Puts what was said into the blank asked; "몰라" or a second miss
-  /// leaves the rest to compose.
-  Future<void> _takeAnswer() async {
-    // A timer from before the question: its mic is off, nothing was asked.
-    if (!_s.listening) return;
-    final said = _s.heard.trim();
-    if (said.isNotEmpty) setState(() => _say(said, mine: true));
-    if (isDontKnow(said)) return _handOver('작성 화면에서 마저 채워 주세요.');
-    // "요" alone cleans to nothing, "음" is a hesitation: a miss, never a fill.
-    if (cleanAnswer(said).isEmpty || isFiller(said)) {
-      if (++_blankMisses >= 2) return _handOver('작성 화면에서 마저 채워 주세요.');
-      return _askBlank(again: true);
-    }
-    _draftText = fillBlank(_draftText, _blanks.first.label, said);
-    _blanks = _blanks.skip(1).toList();
-    if (_blanks.isNotEmpty) return _askBlank();
-    setState(() => _say(_draftText));
-    _readDraft();
-  }
-
-  /// Says [notice], then opens compose with the draft and its blanks.
-  Future<void> _handOver(String notice) async {
-    final run = ++_run;
-    setState(() {
-      _step = VoiceStep.drafting;
-      _say(notice);
-    });
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    await _reader.speak(notice);
-    if (!mounted || run != _run) return;
-    _run++;
-    setState(() => _step = VoiceStep.idle);
-    // Signed only here and when sent: _draftText stays unsigned for 다시·고치기.
-    widget.onReplyDraft(
-      _replyTo!,
-      outgoingReply(_draftText, widget.settings),
-      blanksIn(_draftText),
-    );
-  }
-
-  /// Reads the draft with the mic off, so its own "보내" can't send it,
-  /// then listens for 보내·다시·취소 or a change.
-  Future<void> _readDraft() async {
-    final run = ++_run;
-    setState(() {
-      _paused = false;
-      _step = VoiceStep.confirming;
-    });
-    await _stopMic();
-    final signed = outgoingReply(_draftText, widget.settings) != _draftText;
-    // A Reply-To differs from the sender: the address is read out, since
-    // nothing else shows the user where this goes.
-    final to = _replyTo!;
-    final problem = await _reader.speak(
-      '이렇게 보낼게요.\n$_draftText\n'
-      '${signed ? '서명은 자동으로 붙어요.\n' : ''}'
-      '${to.repliesToSender ? '' : '답장 주소가 보낸 사람과 달라요. ${recipientForSpeech(to.address, answering: to)}로 보내요.\n'}'
-      '보낼까요?',
-    );
-    if (!mounted || run != _run) return;
-    if (problem != null && problem != Reader.cut) showProblem(context, problem);
-    _misses = 0;
-    await _listenConfirm(run);
-  }
-
-  Future<void> _listenConfirm(int run) async {
-    await _s.toggleListening();
-    if (!mounted || run != _run || !_s.listening) return;
-    _onQuiet(const Duration(seconds: 8), VoiceStep.confirming, () async {
-      final run = ++_run;
-      await _stopMic();
-      // Twice unanswered: the buttons stay for later.
-      if (++_misses >= 2) return;
-      const again = '“보내”, “다시”, “취소” 중에 말씀해 주세요.';
-      setState(() => _say(again));
-      await _reader.speak(again);
-      if (!mounted || run != _run) return;
-      await _listenConfirm(run);
-    });
-  }
-
-  /// Only on a bare "보내" or the button.
-  Future<void> _sendReply() async {
-    if (hasBlank(_draftText)) return _blankLeft();
-    final run = ++_run;
-    final mail = _replyTo!;
-    final account = mail.account!;
-    setState(() => _step = VoiceStep.sending);
-    await _stopMic();
-    try {
-      await account.send(
-        to: mail.address,
-        subject: replySubject(mail.subject),
-        text: outgoingReply(_draftText, widget.settings),
-        replyTo: mail,
-      );
-    } catch (e) {
-      debugPrint('Voice reply failed: $e');
-      if (!mounted || run != _run) return;
-      final problem = '보내지 못했어요. ${mailError(account.service, e)}';
-      setState(() {
-        _step = VoiceStep.confirming;
-        _say(problem);
-      });
-      await _reader.speak('${withoutCode(problem)}\n다시 보낼까요?');
-      if (!mounted || run != _run) return;
-      _misses = 0;
-      return _listenConfirm(run);
-    }
-    if (!mounted || run != _run) return;
-    _sayThenNext('보냈어요.', run);
-  }
-
-  /// Never sent with a blank: back to asking it, or to compose when no
-  /// question is known for it.
-  Future<void> _blankLeft() async {
-    final run = ++_run;
-    const text = '빈칸이 남아 있어요. 채워 주세요.';
-    setState(() {
-      // Not filling: a pause here would resume on blanks not yet checked.
-      _step = VoiceStep.drafting;
-      _say(text);
-    });
-    await _stopMic();
-    if (!mounted || run != _run) return;
-    await _reader.speak(text);
-    if (!mounted || run != _run) return;
-    _blanks = [
-      for (final b in _blanks)
-        if (_draftText.contains('[${b.label}]')) b,
-    ];
-    if (_blanks.isEmpty) return _handOver('작성 화면에서 마저 채워 주세요.');
-    _askBlank();
-  }
-
-  void _cancelReply() {
-    // The pill ignores this step, so a tap can't resume the cancelled reply.
-    setState(() => _step = VoiceStep.drafting);
-    _sayThenNext('안 보냈어요.', ++_run);
-  }
-
-  /// Says [text], then reads on from the next mail.
-  Future<void> _sayThenNext(String text, int run) async {
-    setState(() => _say(text));
-    await _stopMic();
-    await _reader.speak(text);
-    if (!mounted || run != _run) return;
-    _next();
   }
 
   @override
@@ -1269,8 +626,6 @@ class _VoiceHomeState extends State<VoiceHome> {
       paused: _paused,
       again: _misses > 0,
       checking: _s.partial == '…' || _thinking,
-      index: _index,
-      mail: _step == VoiceStep.reading ? _mails[_index] : null,
     );
     final soft =
         _paused ||
@@ -1314,25 +669,7 @@ class _VoiceHomeState extends State<VoiceHome> {
       child: Text(label),
     );
     final chips = switch (_step) {
-      VoiceStep.reading when !_paused => [
-        chip('답장할래', _gemma ? _startReply : _reply),
-        chip('다음 메일', () {
-          _reader.stop();
-          _next();
-        }),
-        chip('그만', _quit),
-      ],
-      VoiceStep.bundle when !_paused => [
-        chip('네', _openBundle),
-        chip('아니요', _skipBundle),
-        chip('그만', _quit),
-      ],
       VoiceStep.waiting => [chip('읽어 줘', _startReading), chip('나중에', _quit)],
-      VoiceStep.confirming when !_paused => [
-        chip('보내기', _sendReply),
-        chip('다시', _startReply),
-        chip('취소', _cancelReply),
-      ],
       VoiceStep.done => [chip('처음 화면으로', _reset)],
       VoiceStep.failed => [chip('다시 시도', _retry)],
       _ => const <Widget>[],
@@ -1640,17 +977,6 @@ class _VoiceHomeState extends State<VoiceHome> {
                         ),
                       ],
                     ),
-                    if (_mails.isNotEmpty && _step != VoiceStep.failed) ...[
-                      const SizedBox(height: 14),
-                      _Progress(
-                        done: switch (_step) {
-                          VoiceStep.reading || VoiceStep.bundle => _index + 1,
-                          VoiceStep.done => _mails.length,
-                          _ => 0,
-                        },
-                        of: _mails.length,
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -1802,58 +1128,6 @@ class _VoiceHomeState extends State<VoiceHome> {
           ],
         );
       },
-    );
-  }
-}
-
-/// Segments for a few mails, one bar for many, and "1 / 8" beside.
-class _Progress extends StatelessWidget {
-  const _Progress({required this.done, required this.of});
-  final int done;
-  final int of;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Expanded(
-          child: of <= 12
-              ? Row(
-                  children: [
-                    for (var i = 0; i < of; i++) ...[
-                      if (i > 0) const SizedBox(width: 4),
-                      Expanded(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 600),
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: i < done
-                                ? colors.primary
-                                : colors.outlineVariant,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                )
-              : ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: LinearProgressIndicator(
-                    value: done / of,
-                    minHeight: 4,
-                    color: colors.primary,
-                    backgroundColor: colors.outlineVariant,
-                  ),
-                ),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          '$done / $of',
-          style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
-        ),
-      ],
     );
   }
 }
@@ -2020,62 +1294,7 @@ class _ChatLine extends StatelessWidget {
     const round = Radius.circular(20);
     const tail = Radius.circular(6);
     final mine = line.mine;
-    final mail = line.mail;
-    final Widget body = mail != null
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (mail.account case final a?) ...[
-                    ServiceBadge(a.service.mark, a.service.color, size: 22),
-                    const SizedBox(width: 8),
-                  ],
-                  Flexible(
-                    child: Text(
-                      mail.from,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  if (mail.date case final d?) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '${d.hour < 12 ? '오전' : '오후'} '
-                      '${(d.hour + 11) % 12 + 1}:${'${d.minute}'.padLeft(2, '0')}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                mail.subject,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                spokenBody(mail.body),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  height: 1.5,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          )
-        : failed && !mine
+    final Widget body = failed && !mine
         ? Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2116,9 +1335,7 @@ class _ChatLine extends StatelessWidget {
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: mail != null || failed ? double.infinity : 300,
-        ),
+        constraints: BoxConstraints(maxWidth: failed ? double.infinity : 300),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(

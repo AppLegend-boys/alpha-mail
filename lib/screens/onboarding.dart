@@ -279,7 +279,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _settings.replyTone,
             {
               for (final e in toneNames.entries)
-                if (e.key != 'past') e.key: e.value,
+                // 내 보낸 메일 말투 is picked in 설정; shown only when it is
+                // already the saved one, so the step doesn't look unset.
+                if (e.key != 'past' || _settings.replyTone == 'past')
+                  e.key: e.value,
             },
             (tone) =>
                 setState(() => _settings = _settings.copyWith(replyTone: tone)),

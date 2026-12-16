@@ -5,6 +5,7 @@ import '../mail/mail_account.dart';
 import '../mail/summary.dart';
 import '../mail/tone.dart';
 import '../widgets.dart';
+import 'help.dart';
 import 'onboarding.dart';
 import 'settings.dart';
 
@@ -32,6 +33,9 @@ class _ReplyToneScreenState extends State<ReplyToneScreen> {
   /// 'load' while the sent mails are fetched, 'make' while Gemma reads the
   /// chosen ones; the choices wait so the result isn't lost.
   String? _busy;
+
+  /// An error with its code, whose 자세히 opens what to do.
+  void _problem(String message) => showProblem(context, message);
 
   void _save(AppSettings s) {
     if (mounted) setState(() => _settings = s);
@@ -67,20 +71,26 @@ class _ReplyToneScreenState extends State<ReplyToneScreen> {
     if (!mounted) return;
     setState(() => _busy = null);
     if (!ready) return _say('요약 모델을 먼저 받아 주세요');
-    if (sent == null) return _say('보낸 메일을 불러오지 못했어요');
+    if (sent == null) return _problem('보낸 메일을 불러오지 못했어요 (T-01)');
     if (sent.isEmpty) return _say('보낸 메일이 없어요');
-    final choices = sent; // a closure below keeps no null check
+    // Newest first, whatever order the server gave them in.
+    final choices = [
+      ...sent,
+    ]..sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
     final picked = await showModalBottomSheet<List<Mail>>(
       context: context,
       isScrollControlled: true,
       builder: (_) => SentMailPicker(choices),
     );
     if (picked == null || !mounted) return;
+    if (picked.every((m) => m.body.trim().isEmpty)) {
+      return _say('고른 메일에 읽을 글이 없어요');
+    }
     setState(() => _busy = 'make');
     final note = await makeToneNote(picked);
     if (!mounted) return;
     setState(() => _busy = null);
-    if (note == null) return _say('보낸 메일에서 말투를 만들지 못했어요');
+    if (note == null) return _problem('보낸 메일에서 말투를 만들지 못했어요 (T-02)');
     _save(_settings.withTone('past', note));
   }
 

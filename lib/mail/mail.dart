@@ -26,28 +26,6 @@ class Mail {
     this.bulk = false,
   });
 
-  Mail withDraft(String draft) => Mail(
-    from,
-    subject,
-    body,
-    length,
-    draft,
-    html: html,
-    source: source,
-    date: date,
-    account: account,
-    uid: uid,
-    seen: seen,
-    address: address,
-    senderAddress: senderAddress,
-    messageId: messageId,
-    partial: partial,
-    folder: folder,
-    sender: sender,
-    flagged: flagged,
-    bulk: bulk,
-  );
-
   /// Fetched without its attachments for the list: [body] is only the text
   /// part and [html] is missing. [MailAccount.fetchWhole] gets the rest.
   final bool partial;

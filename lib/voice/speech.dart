@@ -457,6 +457,11 @@ class Recognizer extends ChangeNotifier with SafeNotifier {
           numChannels: 1,
           echoCancel: echoCancel,
           noiseSuppress: echoCancel,
+          // The reading takes audio focus each sentence; holding it would
+          // pause this recording for good (record's default).
+          audioInterruption: echoCancel
+              ? AudioInterruptionMode.none
+              : AudioInterruptionMode.pause,
           // Android's echo canceller only hears what plays in a call; in
           // normal mode the phone's own reading isn't taken out at all.
           androidConfig: echoCancel

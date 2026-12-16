@@ -159,6 +159,10 @@ class Reader {
   /// True while something is being read.
   final speaking = ValueNotifier(false);
 
+  /// What was last handed to [speak]: the mic hears it too, and this tells
+  /// the phone's own voice from the user's (see `commandInEcho`).
+  String spokenText = '';
+
   /// Supertonic speaker id, an index into [readVoices]. Takes effect from
   /// the next read; the model stays loaded.
   final voice = ValueNotifier(0);
@@ -204,6 +208,7 @@ class Reader {
   /// it was read to the end. [voice] overrides [Reader.voice] for this read
   /// (음성 설정's preview).
   Future<String?> speak(String text, {Future<String>? then, int? voice}) async {
+    spokenText = text;
     final sid = voice ?? this.voice.value;
     final run = ++_run;
     await _stopPlaying();

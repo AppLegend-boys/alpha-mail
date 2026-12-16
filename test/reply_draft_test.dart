@@ -21,11 +21,38 @@ void main() {
     expect(parseReplyDraft('안녕하세요. 내일 보내 드리겠습니다.')?.blanks, isEmpty);
   });
 
-  test('a malformed draft is refused', () {
-    expect(parseReplyDraft('[시간]까지\n===\n'), isNull);
-    expect(parseReplyDraft('내일 보내겠습니다\n===\n[시간] 몇 시?'), isNull);
-    expect(parseReplyDraft('[시간]과 [시간]\n===\n[시간] 몇 시?\n[시간] 언제?'), isNull);
-  });
+  test(
+    'a draft is read leniently; only no body, or questions in the body, are refused',
+    () {
+      // A blank with no question gets a plain one.
+      final noQuestion = parseReplyDraft('[시간]까지 보내 드리겠습니다.\n===\n');
+      expect(noQuestion?.blanks.length, 1);
+      expect(noQuestion?.blanks.first.question, contains('시간'));
+      final noSeparator = parseReplyDraft('안녕하세요. [시간]까지 보내겠습니다.');
+      expect(noSeparator?.blanks.map((b) => b.label), ['시간']);
+      // Questions for blanks that aren't in the body are dropped.
+      final extra = parseReplyDraft('내일 보내겠습니다\n===\n[시간] 몇 시?');
+      expect(extra?.text, '내일 보내겠습니다');
+      expect(extra?.blanks, isEmpty);
+      // One blank written twice is one blank, filled everywhere.
+      final twice = parseReplyDraft('[시간]과 [시간]\n===\n[시간] 몇 시?\n[시간] 언제?');
+      expect(twice?.blanks.length, 1);
+      expect(twice?.blanks.first.question, '몇 시?');
+      // A line that is not a question is ignored; a second === ends it.
+      final noisy = parseReplyDraft(
+        '안녕하세요. [시간]까지 드리겠습니다.\n===\n[시간] 몇 시까지요?\n설명입니다\n===\n[장소] 어디?',
+      );
+      expect(noisy?.blanks.map((b) => b.label), ['시간']);
+      expect(noisy?.blanks.first.question, '몇 시까지요?');
+      // Refused: no body, or the question written into the body.
+      expect(parseReplyDraft(''), isNull);
+      expect(parseReplyDraft('===\n[시간] 몇 시?'), isNull);
+      expect(
+        parseReplyDraft('안녕하세요. [시간]까지 드리겠습니다.\n[시간] 몇 시까지라고 할까요?'),
+        isNull,
+      );
+    },
+  );
 
   test('an answer is cleaned and filled in', () {
     expect(cleanAnswer('세 시까지요'), '세 시까지');
@@ -34,8 +61,6 @@ void main() {
     expect(cleanAnswer('[급해요]'), '급해');
     expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시까지요'), '세 시까지 드리겠습니다.');
     expect(fillBlank('[시간]까지 드리겠습니다.', '시간', '세 시요'), '세 시까지 드리겠습니다.');
-    expect(hasBlank('안녕하세요 [시간]'), isTrue);
-    expect(hasBlank('안녕하세요'), isFalse);
   });
 
   test('blanks do not count against a draft', () {
@@ -43,18 +68,25 @@ void main() {
     expect(draftProblem('[시간]'), isNotNull);
   });
 
-  test('the reply prompt carries tone and the previous draft', () {
+  test(
+    'a draft is refused unparsed, empty-ish, or with a mislabelled blank',
+    () {
+      expect(replyDraftProblem(null), isNotNull);
+      expect(replyDraftProblem(parseReplyDraft('안녕하세요. 잘 받았습니다.')), isNull);
+      expect(
+        replyDraftProblem(
+          const ReplyDraft(text: '안녕하세요. [시간]까지요.', blanks: [Blank('일시', '?')]),
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  test('the reply prompt carries the tone', () {
     final mail = Mail('a', 's', 'b', '짧음', '');
     final p = replyPrompt(mail, '좋아요', tone: '단정한 말투');
     expect(p, contains('단정한 말투'));
     expect(p, contains('좋아요'));
-    final q = replyPrompt(
-      mail,
-      '짧게',
-      tone: 't',
-      previous: const ReplyDraft(text: '이전 초안', blanks: []),
-    );
-    expect(q, contains('이전 초안'));
     expect(p, contains('서명이나 보내는 사람의 이름은 쓰지 마세요.'));
     expect(p, isNot(contains('숫자, 이름')));
     expect(p, contains('사용자: "내일 보낼게요"'));
@@ -135,26 +167,6 @@ void main() {
     expect(openBlank('[공지] 안내 [시간]', ['[시간]']), isTrue);
   });
 
-  test('withDraft changes only the draft', () {
-    const m = Mail(
-      '보낸이',
-      '제목',
-      '본문',
-      '1분',
-      '',
-      address: 'a@b.c',
-      senderAddress: 'a@b.c',
-      uid: 3,
-      messageId: '<x>',
-    );
-    final d = m.withDraft('x');
-    expect(d.draft, 'x');
-    expect(
-      [d.from, d.subject, d.body, d.address, d.uid, d.messageId],
-      ['보낸이', '제목', '본문', 'a@b.c', 3, '<x>'],
-    );
-  });
-
   test('"몰라" and "나중에" said alone give up a blank', () {
     for (final s in [
       '몰라',
@@ -192,9 +204,13 @@ void main() {
       final d = parseReplyDraft('[시간]까지 보내겠습니다.\n===\n$q');
       expect(d?.blanks.single, const Blank('시간', '몇 시?'), reason: q);
     }
-    expect(parseReplyDraft('[시간]까지\n===\n- '), isNull);
-    expect(parseReplyDraft('내일 보내겠습니다\n===\n- [시간] 몇 시?'), isNull);
-    expect(parseReplyDraft('[시간]까지\n===\n- [시간] 몇 시?\n1. [시간] 언제?'), isNull);
+    // An empty bullet is no question: the blank gets a plain one.
+    expect(parseReplyDraft('[시간]까지\n===\n- ')?.blanks.single.label, '시간');
+    expect(parseReplyDraft('내일 보내겠습니다\n===\n- [시간] 몇 시?')?.blanks, isEmpty);
+    expect(
+      parseReplyDraft('[시간]까지\n===\n- [시간] 몇 시?\n1. [시간] 언제?')?.blanks.single,
+      const Blank('시간', '몇 시?'),
+    );
   });
 
   test('a filler sound is no answer', () {
@@ -239,20 +255,20 @@ void main() {
     }
   });
 
-  test('outgoingReply signs once, and not at all without a name', () {
+  test('a reply is signed once, and not at all without a name', () {
     const s = AppSettings(fullName: '박건우', affiliation: '경영지원팀 대리');
-    final once = outgoingReply('안녕하세요.', s);
+    final once = withSignature('안녕하세요.', signatureOf(s));
     expect(once, '안녕하세요.\n\n박건우 드림\n경영지원팀 대리');
-    expect(outgoingReply(once, s), once);
-    expect(outgoingReply('안녕하세요.', const AppSettings()), '안녕하세요.');
+    expect(withSignature(once, signatureOf(s)), once);
+    expect(withSignature('안녕하세요.', signatureOf(const AppSettings())), '안녕하세요.');
     expect(
-      outgoingReply('안녕하세요.', const AppSettings(fullName: '  ')),
+      withSignature('안녕하세요.', signatureOf(const AppSettings(fullName: '  '))),
       '안녕하세요.',
     );
     const p = AppSettings(fullName: '박건우', phone: '010', signOff: 'none');
-    expect(outgoingReply('a', p), 'a\n\n박건우');
+    expect(withSignature('a', signatureOf(p)), 'a\n\n박건우');
     expect(
-      outgoingReply('a', p.copyWith(phoneInSignature: true)),
+      withSignature('a', signatureOf(p.copyWith(phoneInSignature: true))),
       'a\n\n박건우\n010',
     );
   });

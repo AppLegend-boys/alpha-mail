@@ -97,7 +97,3 @@ String signatureOf(AppSettings s) => buildSignature(
   phoneInSignature: s.phoneInSignature,
   signOff: s.signOff,
 );
-
-/// The reply as sent: [body] signed once from [s]; unchanged without a name.
-String outgoingReply(String body, AppSettings s) =>
-    withSignature(body, signatureOf(s));

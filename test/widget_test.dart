@@ -17,6 +17,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('말투 분석의 오류 문구는 도움말 코드가 있음', () {
+    expect(problemCode('보낸 메일을 불러오지 못했어요 (T-01)'), 'T-01');
+    expect(problemCode('보낸 메일에서 말투를 만들지 못했어요 (T-02)'), 'T-02');
+    expect(withoutCode('보낸 메일을 불러오지 못했어요 (T-01)'), '보낸 메일을 불러오지 못했어요');
+  });
+
   testWidgets('V-01 offers the read model download instead of a snackbar', (
     tester,
   ) async {
@@ -140,6 +146,9 @@ void main() {
     // "네" inside other words is chatter, not an answer.
     expect(sendAnswer('네 그런데 잠깐만'), SendAnswer.unclear);
     expect(sendAnswer('음'), SendAnswer.unclear);
+    expect(sendAnswer('보내면 안 돼'), isNot(SendAnswer.yes));
+    expect(sendAnswer('보내지 말고 고쳐 줘'), isNot(SendAnswer.yes));
+    expect(sendAnswer(''), SendAnswer.unclear);
   });
 
   test('only a bare "다음" skips to the next mail', () {
@@ -291,16 +300,8 @@ void main() {
       pillText(VoiceStep.listening, again: true, checking: true).$1,
       '확인하고 있어요',
     );
-    expect(pillText(VoiceStep.reading, index: 0).$1, '1번째 메일 읽는 중');
+    expect(pillText(VoiceStep.reading).$1, '메일 읽는 중');
     expect(pillText(VoiceStep.reading, paused: true), ('멈췄어요', '눌러서 이어 듣기'));
-  });
-
-  test('voice pill follows the spoken reply', () {
-    expect(pillText(VoiceStep.dictating).$1, '듣고 있어요');
-    expect(pillText(VoiceStep.drafting).$1, '답장 쓰는 중');
-    expect(pillText(VoiceStep.filling).$1, '빈칸 채우는 중');
-    expect(pillText(VoiceStep.confirming), ('보낼까요?', '“보내”, “다시”, “취소”'));
-    expect(pillText(VoiceStep.sending).$1, '보내는 중');
   });
 
   test('voice answers: a bare 어 is yes, chatter around it is not', () {
