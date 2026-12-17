@@ -1,5 +1,12 @@
 # Alpha Mail
 
+[![최신 릴리즈](https://img.shields.io/github/v/release/AppLegend-boys/alpha-mail?include_prereleases&label=release&color=2E3F8F)](https://github.com/AppLegend-boys/alpha-mail/releases)
+[![릴리즈 빌드](https://img.shields.io/github/actions/workflow/status/AppLegend-boys/alpha-mail/release.yml?label=release%20build)](https://github.com/AppLegend-boys/alpha-mail/actions/workflows/release.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/AppLegend-boys/alpha-mail/ci.yml?branch=main&label=CI)](https://github.com/AppLegend-boys/alpha-mail/actions/workflows/ci.yml)
+![플랫폼](https://img.shields.io/badge/platform-Android%20%7C%20iOS%2016%2B-555)
+![Flutter](https://img.shields.io/badge/Flutter-3.47-02569B?logo=flutter)
+![온디바이스 AI](https://img.shields.io/badge/AI-on--device-2E7D32)
+
 여러 메일 계정을 한곳에 모아 보고, 말로 듣고 답하는 Android·iOS 앱입니다.
 음성인식, 요약, 답장 쓰기, 낭독은 모두 폰 안에서 처리합니다. 메일 내용과 음성은 외부 AI 서버로 보내지 않고, 앱이 통신하는 곳은 메일 서버(IMAP·SMTP)와 로그인(OAuth)뿐입니다.
 
