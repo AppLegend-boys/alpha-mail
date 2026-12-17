@@ -26,28 +26,6 @@ class Mail {
     this.bulk = false,
   });
 
-  Mail withDraft(String draft) => Mail(
-    from,
-    subject,
-    body,
-    length,
-    draft,
-    html: html,
-    source: source,
-    date: date,
-    account: account,
-    uid: uid,
-    seen: seen,
-    address: address,
-    senderAddress: senderAddress,
-    messageId: messageId,
-    partial: partial,
-    folder: folder,
-    sender: sender,
-    flagged: flagged,
-    bulk: bulk,
-  );
-
   /// Fetched without its attachments for the list: [body] is only the text
   /// part and [html] is missing. [MailAccount.fetchWhole] gets the rest.
   final bool partial;
@@ -106,6 +84,9 @@ class Mail {
 /// the model's judgement, so it is still read, last; [ad] carries the legal
 /// mark and is never read.
 enum MailKind { important, normal, bulk, promo, ad }
+
+/// Tells the same mail apart after a refresh: account and inbox UID.
+String mailKey(Mail mail) => '${mail.account?.address}/${mail.uid}';
 
 /// Important wins, so an ad mark never hides mail from someone the user
 /// writes to.

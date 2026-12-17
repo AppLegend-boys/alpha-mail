@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../mail/mail.dart';
 import '../mail/mail_account.dart';
 import '../mail/profile.dart';
+import '../mail/summary.dart';
+import '../mail/tone.dart';
 import '../voice/commands.dart';
 import '../voice/model_downloads.dart';
 import '../voice/reply_draft.dart';
@@ -12,12 +14,14 @@ import '../voice/speech.dart';
 import '../voice/tts.dart';
 import '../widgets.dart';
 import 'help.dart';
+import 'mail_view.dart' show tight;
+import 'settings.dart';
 
 enum SendAnswer { yes, no, again, unclear }
 
 // ponytail: keyword match like home's commands. "보내지 마" is checked as a
-// no before "보내" can count as a yes, and a bare "응"/"네" is a yes only as
-// the whole answer.
+// no first, and a yes is only a short one said alone: "보내면 안 돼" or
+// "보내지 말고 고쳐 줘" must never send.
 final _no = RegExp(r'취소|그만|나중|아니|말아|보내지\s*마');
 final _again = RegExp(r'다시');
 
@@ -31,20 +35,22 @@ const _domains = [
   'nate.com',
   'outlook.com',
 ];
-final _yes = RegExp(r'보내|^\s*(응|네|예)\s*[.!?]?\s*$');
+final _yes = RegExp(r'^(응|네|예)?(보내|보내요|보내줘|보내주세요)?[.!?]?$');
 
 /// Reads the answer to 보낼까요?. Only a clear yes sends.
 SendAnswer sendAnswer(String said) => _no.hasMatch(said)
     ? SendAnswer.no
     : _again.hasMatch(said)
     ? SendAnswer.again
-    : _yes.hasMatch(said)
+    // Not empty: the pattern's parts are all optional.
+    : said.trim().isNotEmpty && _yes.hasMatch(tight(said))
     ? SendAnswer.yes
     : SendAnswer.unclear;
 
-/// Where the voice flow is: the app talking, the user dictating, the user
-/// answering 보낼까요?, or the mail going out.
-enum _Step { idle, talking, dictating, confirming, sending }
+/// Where the voice flow is: the app talking, the user dictating, Gemma
+/// writing the reply, a blank asked, the user answering 보낼까요?, or the
+/// mail going out.
+enum _Step { idle, talking, dictating, drafting, filling, confirming, sending }
 
 /// 04 — writes a new mail, or with [mail] a reply to it; nothing is sent
 /// without a clear yes.
@@ -57,9 +63,13 @@ class ComposeScreen extends StatefulWidget {
     this.account,
     this.speech,
     this.byVoice = false,
-    this.blanks = const [],
     this.signature = '',
+    this.settings,
+    this.onSent,
   });
+
+  /// Once sent and closed: shows the sent mail list.
+  final VoidCallback? onSent;
 
   final List<String> from;
 
@@ -76,12 +86,13 @@ class ComposeScreen extends StatefulWidget {
   /// Starts by asking for the body aloud and writing down the answer.
   final bool byVoice;
 
-  /// Blanks like `[시간]` the draft still has to fill before it can go.
-  final List<String> blanks;
-
   /// The user's signature at the end of a handed-over draft: dictation goes
   /// above it and the read-back skips it.
   final String signature;
+
+  /// Tone and closing for a reply Gemma writes from what was dictated;
+  /// null keeps the dictation as it is.
+  final AppSettings? settings;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -114,6 +125,13 @@ class _ComposeScreenState extends State<ComposeScreen> {
       widget.mail?.account ?? widget.account ?? widget.accounts.firstOrNull;
 
   _Step _step = _Step.idle;
+
+  /// Blanks like `[시간]` the body must lose before it can go.
+  List<String> _open = const [];
+
+  /// Blanks of Gemma's draft still to ask, and misses on the one asked.
+  List<Blank> _asking = const [];
+  int _misses = 0;
 
   /// The body before dictating, so 다시 can start over from it.
   String _base = '';
@@ -235,7 +253,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
     if (_dictated && _body.text.trim().isNotEmpty) return _confirm();
     _base = _body.text.trim();
     if (!await _say(
-      widget.mail == null ? '메일 내용을 말씀해 주세요.' : '답장 내용을 말씀해 주세요.',
+      widget.mail == null
+          ? '메일 내용을 말씀해 주세요.'
+          // Whose reply it is, so one opened at the wrong mail is heard.
+          : '${replyElsewhereWarning(_address, widget.mail)}'
+                '${recipientForSpeech(_address, answering: widget.mail)}에게 '
+                '보낼 답장 내용을 말씀해 주세요.',
     )) {
       return;
     }
@@ -262,16 +285,105 @@ class _ComposeScreenState extends State<ComposeScreen> {
       // A 2-second pause after the last sentence ends the dictation.
       case _Step.dictating
           when s.heard.isNotEmpty && _quiet >= const Duration(seconds: 2):
-        _confirm();
+        _draft(s.heard);
       case _Step.dictating when _quiet >= const Duration(seconds: 8):
         _stopSaying('잘 듣지 못했어요. 마이크를 눌러 다시 말씀해 주세요.');
+      case _Step.filling
+          when s.heard.isNotEmpty && _quiet >= const Duration(seconds: 2):
+        _fill(s.heard);
+      case _Step.filling when _quiet >= const Duration(seconds: 8):
+        _fill('');
       case _Step.confirming when _quiet >= const Duration(seconds: 8):
         _stopSaying('대답이 없어서 보내지 않았어요.');
       default:
     }
   }
 
-  Future<void> _confirm() async {
+  /// A reply said aloud: Gemma writes it up with a `[blank]` for each fact
+  /// not said, the blanks are asked, then it's read back. Without Gemma, or
+  /// when its draft is unusable, the dictation stays as it was.
+  Future<void> _draft(String said) async {
+    final mail = widget.mail;
+    final settings = widget.settings;
+    setState(() => _step = _Step.drafting);
+    await _mute();
+    // A new mail, or a screen opened without settings: dictation as ever.
+    if (mail == null || settings == null) return _confirm();
+    // Said, not just shown: the user may not be looking at the card.
+    if (!await Summarizer.instance.installed) {
+      return _confirm(lead: '요약 모델을 받기 전이라 말씀하신 그대로 적었어요.');
+    }
+    ReplyDraft? draft;
+    // A second try with the same prompt: a bad first draft is often a fluke.
+    for (var i = 0; i < 2 && draft == null; i++) {
+      if (!mounted || _step != _Step.drafting) return;
+      try {
+        final raw = await Summarizer.instance.complete(
+          replyPrompt(
+            mail,
+            said,
+            tone: toneFor(settings),
+            greeting: replyGreeting(settings),
+            closing: closingPhrase(settings.closing),
+          ),
+        );
+        draft = parseReplyDraft(raw.replaceAll('\r\n', '\n'));
+      } catch (e) {
+        debugPrint('Gemma could not write the reply: $e');
+      }
+      if (replyDraftProblem(draft) case final problem?) {
+        debugPrint('Reply draft rejected: $problem');
+        draft = null;
+      }
+    }
+    if (!mounted || _step != _Step.drafting) return;
+    if (draft == null) {
+      return _confirm(lead: '초안을 쓰지 못해서 말씀하신 그대로 적었어요.');
+    }
+    _body.text = withSignature(draft.text, widget.signature);
+    _open = blanksIn(draft.text);
+    _asking = draft.blanks;
+    if (_asking.length > 3) return _stopSaying('빈칸이 많아서 직접 채워 주세요.');
+    if (_asking.isEmpty) return _drafted();
+    _misses = 0;
+    _askBlank('초안을 작성했어요. ${_asking.first.question}');
+  }
+
+  Future<void> _askBlank(String question) async {
+    setState(() => _step = _Step.talking);
+    await _mute();
+    if (!mounted || _step != _Step.talking) return;
+    if (!await _say(question)) return;
+    await _listen(_Step.filling);
+  }
+
+  /// Puts [said] where the blank asked stands; "몰라" or a second miss
+  /// leaves the rest to the keyboard.
+  Future<void> _fill(String said) async {
+    final quick = quickCommand(said, confirming: true);
+    if (quick == Quick.stop || quick == Quick.cancel || isDontKnow(said)) {
+      return _stopSaying('빈칸을 직접 채워 주세요.');
+    }
+    // "요" alone cleans to nothing, "음" is a hesitation: a miss, never a fill.
+    if (cleanAnswer(said).isEmpty || isFiller(said)) {
+      if (++_misses >= 2) return _stopSaying('빈칸을 직접 채워 주세요.');
+      return _askBlank('잘 들리지 않았어요. ${_asking.first.question}');
+    }
+    _body.text = fillBlank(_body.text, _asking.first.label, said);
+    _asking = _asking.skip(1).toList();
+    _misses = 0;
+    if (_asking.isEmpty) return _drafted();
+    _askBlank(_asking.first.question);
+  }
+
+  /// The draft is written: voice mode, used without looking, asks
+  /// 보낼까요? (a bare yes only); otherwise it waits for the button.
+  void _drafted() => widget.settings?.screenMode == 'voice'
+      ? _confirm()
+      : _stopSaying('초안을 띄웠어요. 확인하고 보내기를 눌러 주세요.');
+
+  /// [lead] says first why the body is as it is.
+  Future<void> _confirm({String lead = ''}) async {
     setState(() => _step = _Step.talking);
     await _mute();
     if (!mounted || _step != _Step.talking) return;
@@ -283,6 +395,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final whole = _body.text.trim();
     final body = stripSignature(whole, widget.signature);
     if (!await _say(
+      '$lead ${replyElsewhereWarning(_address, widget.mail)}'
       '$to에게 이렇게 보낼게요. $body. '
       '${body == whole ? '' : '서명은 자동으로 붙어요. '}'
       '보낼까요? 보내, 다시, 취소 중에 말씀해 주세요.',
@@ -350,8 +463,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
       _snack(message);
     }
 
-    if (openBlank(_body.text, widget.blanks)) {
-      final open = widget.blanks.firstWhere(_body.text.contains);
+    if (openBlank(_body.text, _open)) {
+      final open = _open.firstWhere(_body.text.contains);
       return fail('빈칸 $open을 채워 주세요.');
     }
     if (sender == null) {
@@ -389,13 +502,17 @@ class _ComposeScreenState extends State<ComposeScreen> {
       _reader.speak('보냈어요.');
     }
     messenger.showSnackBar(const SnackBar(content: Text('보냈어요')));
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    Navigator.pop(context);
+    widget.onSent?.call();
   }
 
   /// What the status card says, or null to hide it.
   (String, String)? get _status => switch (_step) {
     _Step.talking => ('잠시만요', '안내가 끝나면 말씀해 주세요'),
     _Step.dictating => ('듣고 있어요', '다 말씀하시고 잠시 멈추면 읽어 드려요'),
+    _Step.drafting => ('답장 쓰는 중', '잠시만요'),
+    _Step.filling => ('빈칸 채우는 중', '"몰라" 하면 직접 채워요'),
     _Step.confirming => ('보낼까요?', '"보내", "다시", "취소"로 말씀해 주세요'),
     _Step.sending => ('보내는 중이에요', _address),
     _Step.idle => switch (_note) {
@@ -502,9 +619,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
                         keyboardType: TextInputType.emailAddress,
                         onChanged: (typed) {
                           // A typed @ means a whole address; the menu steps aside.
-                          if (typed.contains('@') && _domain != null) {
-                            setState(() => _domain = null);
-                          }
+                          setState(() {
+                            if (typed.contains('@')) _domain = null;
+                          });
                           _edited(typed);
                         },
                         decoration: bare.copyWith(
@@ -513,53 +630,55 @@ class _ComposeScreenState extends State<ComposeScreen> {
                       ),
                     ),
                     // The field keeps the ID; the address after @ sits here
-                    // until sending. Empty means 직접 입력.
-                    PopupMenuButton<String>(
-                      tooltip: '@ 뒤 주소 고르기',
-                      onSelected: (domain) {
-                        // 직접 입력 puts the whole address in the field to edit;
-                        // a domain keeps only the ID.
-                        final typed = domain.isEmpty
-                            ? _address
-                            : _to.text.trim().split('@').first;
-                        _to.value = TextEditingValue(
-                          text: typed,
-                          selection: TextSelection.collapsed(
-                            offset: typed.length,
+                    // until sending. Empty means 직접 입력. Hidden while the
+                    // field holds a whole address, as a reply's does.
+                    if (!_to.text.contains('@'))
+                      PopupMenuButton<String>(
+                        tooltip: '@ 뒤 주소 고르기',
+                        onSelected: (domain) {
+                          // 직접 입력 puts the whole address in the field to edit;
+                          // a domain keeps only the ID.
+                          final typed = domain.isEmpty
+                              ? _address
+                              : _to.text.trim().split('@').first;
+                          _to.value = TextEditingValue(
+                            text: typed,
+                            selection: TextSelection.collapsed(
+                              offset: typed.length,
+                            ),
+                          );
+                          setState(
+                            () => _domain = domain.isEmpty ? null : domain,
+                          );
+                          _edited(typed);
+                        },
+                        itemBuilder: (_) => [
+                          for (final d in _domains)
+                            PopupMenuItem(value: d, child: Text('@$d')),
+                          const PopupMenuItem(value: '', child: Text('직접 입력')),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _domain == null ? '@주소' : '@$_domain',
+                                style: _domain == null
+                                    ? TextStyle(
+                                        fontSize: 15,
+                                        color: colors.onSurfaceVariant,
+                                      )
+                                    : text,
+                              ),
+                              Icon(
+                                Icons.arrow_drop_down_rounded,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ],
                           ),
-                        );
-                        setState(
-                          () => _domain = domain.isEmpty ? null : domain,
-                        );
-                        _edited(typed);
-                      },
-                      itemBuilder: (_) => [
-                        for (final d in _domains)
-                          PopupMenuItem(value: d, child: Text('@$d')),
-                        const PopupMenuItem(value: '', child: Text('직접 입력')),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _domain == null ? '@주소' : '@$_domain',
-                              style: _domain == null
-                                  ? TextStyle(
-                                      fontSize: 15,
-                                      color: colors.onSurfaceVariant,
-                                    )
-                                  : text,
-                            ),
-                            Icon(
-                              Icons.arrow_drop_down_rounded,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ],
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),

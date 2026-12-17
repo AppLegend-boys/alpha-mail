@@ -124,7 +124,7 @@ void main() {
     const q = MailQuery(keywords: ['견적']);
     final crowd = [for (var i = 0; i < 50; i++) at('m$i', null)];
     // Too many to look in: say so rather than showing a few.
-    final many = narrowByBody(crowd, 51, q);
+    final many = narrowByBody(crowd, searchCandidates + 1, q);
     expect(many.tooMany, isTrue);
     expect(many.mails, isEmpty);
     final few = narrowByBody(

@@ -610,6 +610,23 @@ class MailAccount {
     return mails..sort((a, b) => b.uid!.compareTo(a.uid!));
   }
 
+  /// Moves inbox mail [uid] to the trash, where it can still be brought
+  /// back: never deleted outright.
+  Future<void> moveToTrash(int uid) => _inInbox((client, _) async {
+    final trash = await _box(client, (b) => b.isTrash, 'trash|deleted|휴지통');
+    final one = MessageSequence.fromId(uid, isUid: true);
+    if (client.serverInfo.supportsMove) {
+      await client.uidMove(one, targetMailbox: trash);
+      return;
+    }
+    // Copied first, so a failure after it never loses the mail.
+    await client.uidCopy(one, targetMailbox: trash);
+    await client.uidMarkDeleted(one);
+    // Only this one: a plain EXPUNGE would also drop other mail marked
+    // \Deleted elsewhere. Without UIDPLUS it stays marked until then.
+    await client.uidExpunge(one).catchError((_) => null);
+  });
+
   /// A special folder: flagged (\Sent, \Trash) where the server supports
   /// that (Gmail), else found by [name] ("Sent Messages" on Naver).
   static Future<Mailbox> _box(

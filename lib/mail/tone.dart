@@ -1,6 +1,5 @@
 import '../screens/settings.dart';
 import 'mail.dart';
-import 'mail_account.dart';
 import 'summary.dart';
 
 const neatTone = '정중하고 단정한 존댓말, 짧은 문장';
@@ -19,8 +18,13 @@ String? toneNoteProblem(String note) {
   return null;
 }
 
-String toneFor(AppSettings s) =>
-    s.replyTone == 'past' && s.replyToneNote != null ? s.replyToneNote! : neatTone;
+/// The tone line for the reply prompt; null for 선택하지 않음 (and for 내 보낸
+/// 메일 말투 with no note), so the model is told none.
+String? toneFor(AppSettings s) => switch (s.replyTone) {
+  'neat' => neatTone,
+  'past' => s.replyToneNote,
+  _ => null,
+};
 
 /// At most 3 snippets, each cut to its first 300 characters.
 String toneNotePrompt(List<String> sentSnippets) {
@@ -34,31 +38,20 @@ String toneNotePrompt(List<String> sentSnippets) {
       '설명만 답하세요. 말투를 알 수 없으면 \'정중한 존댓말\'이라고만 답하세요.';
 }
 
-/// [s] with 답장 말투 [choice] and the old note dropped. 'past' makes a new
-/// note from the first account's sent mail, or falls back to 'neat'.
-Future<AppSettings> chooseTone(
-  AppSettings s,
-  String choice,
-  List<MailAccount> accounts,
-) async {
-  if (choice != 'past') return s.withTone(choice, null);
-  final note = accounts.isEmpty ? null : await makeToneNote(accounts.first);
-  return s.withTone(note == null ? 'neat' : 'past', note);
-}
-
-/// A one-line note on how the user writes, from their last sent mails, by
-/// Gemma on the phone. Null if there are none, it fails, or the note fails
-/// [toneNoteProblem]. The mails themselves are never returned.
-Future<String?> makeToneNote(MailAccount account) async {
+/// A one-line note on how the user writes, from the [picked] sent mails (at
+/// most 3 are read), by Gemma on the phone. Null if none has text, it fails,
+/// or the note fails [toneNoteProblem]. The mails themselves are never
+/// returned.
+Future<String?> makeToneNote(List<Mail> picked) async {
   try {
-    final sent = await account.fetchRecent(limit: 3, folder: MailFolder.sent);
     final snippets = [
-      for (final m in sent)
+      for (final m in picked)
         if (m.body.trim().isNotEmpty) m.body.trim(),
     ];
     if (snippets.isEmpty) return null;
-    final note = (await Summarizer.instance.complete(toneNotePrompt(snippets)))
-        .trim();
+    final note = (await Summarizer.instance.complete(
+      toneNotePrompt(snippets),
+    )).trim();
     return toneNoteProblem(note) == null ? note : null;
   } catch (_) {
     return null;

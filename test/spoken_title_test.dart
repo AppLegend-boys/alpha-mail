@@ -18,6 +18,20 @@ void main() {
     expect(spokenSender('noreply@foo.com'), '자동 발송');
     expect(spokenSender('김철수'), '김철수');
   });
+  test('speakable reads common English names and numeric formats naturally', () {
+    expect(
+      speakable(
+        'Google Gmail에서 API 업데이트, PDF invoice 2026.11.11 14:30 ₩10,000 15% 3~5일 3명 2개',
+      ),
+      '구글 지메일에서 에이피아이 업데이트, 피디에프 인보이스 '
+      '이천이십육년 십일월 십일일 십사시 삼십분 만원 십오퍼센트 '
+      '삼일에서 오일 세명 두개',
+    );
+    expect(
+      speakable('GitHub Slack OTP USB 010-1234-5678'),
+      '깃허브 슬랙 오티피 유에스비 공일공, 일이삼사, 오육칠팔',
+    );
+  });
   test('intro changes wording along a run from one sender', () {
     const from = 'github-actions[bot]';
     expect(

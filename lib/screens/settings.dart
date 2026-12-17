@@ -7,10 +7,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../bluetooth.dart';
 import '../mail/mail_account.dart';
-import '../mail/tone.dart';
 import '../widgets.dart';
 import 'help.dart';
 import 'my_info.dart';
+import 'reply_tone.dart';
 
 /// Choices from 앱 설정, kept in a JSON file in the app's support folder.
 class AppSettings {
@@ -23,7 +23,7 @@ class AppSettings {
     this.autoDeviceName,
     this.autoRanOn,
     this.readVoice = 0,
-    this.replyTone = 'ask',
+    this.replyTone = 'none',
     this.replyToneNote,
     this.fullName = '',
     this.affiliation = '',
@@ -31,8 +31,8 @@ class AppSettings {
     this.phoneInSignature = false,
     this.closing = 'thanks',
     this.signOff = 'deurim',
-    this.purpose = '',
     this.onboarded = false,
+    this.mobileData,
   });
 
   /// Mails per account in a mail list.
@@ -56,7 +56,8 @@ class AppSettings {
   /// 읽기 목소리: the Supertonic speaker id, an index into `readVoices`.
   final int readVoice;
 
-  /// 답장 말투: 'ask' (물어봄), 'neat' (단정한 말투) or 'past' (보낸 메일 말투).
+  /// 답장 말투: 'none' (선택하지 않음: no tone is given to the model), 'neat'
+  /// (단정한 말투) or 'past' (내 보낸 메일 말투: [replyToneNote]).
   final String replyTone;
 
   /// One line about how the user writes, made from sent mail (lib/mail/tone.dart).
@@ -74,11 +75,11 @@ class AppSettings {
   /// 서명 끝말: 'deurim', 'ollim' or 'none'.
   final String signOff;
 
-  /// 용도: '', 'work', 'school' or 'personal'.
-  final String purpose;
-
   /// The first-run onboarding was finished or skipped.
   final bool onboarded;
+
+  /// Models may download on mobile data: null until asked, false for Wi-Fi only.
+  final bool? mobileData;
 
   /// 자동 실행 is on and hasn't asked yet on [now]'s day.
   bool autoRunDue(DateTime now) =>
@@ -103,8 +104,8 @@ class AppSettings {
     bool? phoneInSignature,
     String? closing,
     String? signOff,
-    String? purpose,
     bool? onboarded,
+    bool? mobileData,
   }) => AppSettings(
     listSize: listSize ?? this.listSize,
     checkMinutes: checkMinutes ?? this.checkMinutes,
@@ -122,8 +123,8 @@ class AppSettings {
     phoneInSignature: phoneInSignature ?? this.phoneInSignature,
     closing: closing ?? this.closing,
     signOff: signOff ?? this.signOff,
-    purpose: purpose ?? this.purpose,
     onboarded: onboarded ?? this.onboarded,
+    mobileData: mobileData ?? this.mobileData,
   );
 
   /// A new 답장 말투; copyWith can't null the note, so everything is copied by hand.
@@ -144,8 +145,8 @@ class AppSettings {
     phoneInSignature: phoneInSignature,
     closing: closing,
     signOff: signOff,
-    purpose: purpose,
     onboarded: onboarded,
+    mobileData: mobileData,
   );
 
   static Future<File> get _file async =>
@@ -171,10 +172,11 @@ class AppSettings {
     autoDeviceName: json['autoDeviceName'] as String?,
     autoRanOn: json['autoRanOn'] as String?,
     readVoice: json['readVoice'] as int? ?? 0,
+    // The old 'ask' is 선택하지 않음 now.
     replyTone: switch (json['replyTone']) {
       'neat' => 'neat',
       'past' => 'past',
-      _ => 'ask',
+      _ => 'none',
     },
     replyToneNote: json['replyToneNote'] as String?,
     fullName: json['fullName'] as String? ?? '',
@@ -191,13 +193,8 @@ class AppSettings {
       'none' => 'none',
       _ => 'deurim',
     },
-    purpose: switch (json['purpose']) {
-      'work' => 'work',
-      'school' => 'school',
-      'personal' => 'personal',
-      _ => '',
-    },
     onboarded: json['onboarded'] as bool? ?? false,
+    mobileData: json['mobileData'] as bool?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -217,8 +214,8 @@ class AppSettings {
     'phoneInSignature': phoneInSignature,
     'closing': closing,
     'signOff': signOff,
-    'purpose': purpose,
     'onboarded': onboarded,
+    'mobileData': mobileData,
   };
 
   Future<void> save() => saveTo(_file);
@@ -240,11 +237,7 @@ class AppSettings {
 }
 
 /// 답장 말투 choices, for 설정 and the onboarding.
-const toneNames = {
-  'ask': '처음 쓸 때 물어봄',
-  'neat': '단정한 말투',
-  'past': '전에 보낸 메일 말투',
-};
+const toneNames = {'none': '선택하지 않음', 'neat': '단정한 말투', 'past': '내 보낸 메일 말투'};
 
 /// 설정: a menu of 메일 연동, 화면 모드, 음성 설정, 알림 설정 and 도움말.
 class SettingsScreen extends StatefulWidget {
@@ -256,6 +249,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onChanged,
     required this.accountsScreen,
     required this.voiceScreen,
+    required this.aiModelsScreen,
   });
 
   final List<String> from;
@@ -263,9 +257,23 @@ class SettingsScreen extends StatefulWidget {
   final AppSettings settings;
   final void Function(AppSettings) onChanged;
 
-  /// The account list and 음성 설정 to open, given their breadcrumb.
+  /// The account list, 음성 설정 and AI 모델 to open, given their breadcrumb.
   final Widget Function(List<String> from) accountsScreen;
-  final Widget Function(List<String> from) voiceScreen;
+
+  /// 음성 설정 and AI 모델 save through [_SettingsScreenState._set], so this
+  /// screen's copy keeps what they changed.
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  voiceScreen;
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  aiModelsScreen;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -350,59 +358,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (go == true) await Bluetooth.allowLaunch();
   }
 
-  /// A pick drops the old note; '전에 보낸 메일 말투' makes a new one from the
-  /// first account's sent mail, or falls back to 단정한 말투.
-  bool _busy = false;
-
-  Future<void> _pickTone() async {
-    if (_busy) return; // makeToneNote is running; its notice stays up
-    final canPast = widget.accounts.isNotEmpty;
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('답장 말투'),
-        children: [
-          for (final e in toneNames.entries)
-            if (e.key != 'past' || canPast)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, e.key),
-                child: Text(e.value, style: const TextStyle(fontSize: 17)),
-              ),
-        ],
-      ),
-    );
-    if (picked == null || !mounted) return;
-    AppSettings chosen;
-    if (picked == 'past') {
-      _busy = true;
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('말투를 확인하고 있어요'),
-          duration: Duration(minutes: 1),
-        ),
-      );
-      try {
-        chosen = await chooseTone(_settings, picked, widget.accounts);
-      } finally {
-        _busy = false;
-        messenger.hideCurrentSnackBar();
-      }
-      if (chosen.replyTone != 'past') {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('보낸 메일에서 말투를 만들지 못해 단정한 말투로 했어요')),
-        );
-      }
-    } else {
-      chosen = await chooseTone(_settings, picked, widget.accounts);
-    }
-    // Saved even when the screen was left meanwhile; only setState needs it.
-    // Onto the current settings, so changes made while it ran are kept.
-    final next = _settings.withTone(chosen.replyTone, chosen.replyToneNote);
-    if (mounted) setState(() => _settings = next);
-    widget.onChanged(next);
-  }
-
   void _open(Widget screen) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
@@ -467,16 +422,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 // The kept note is shown, so it's plain what was saved.
                 ('past', final note?) =>
                   '${toneNames['past']} · ${note.length > 30 ? '${note.substring(0, 30)}…' : note}',
-                _ => toneNames[_settings.replyTone] ?? toneNames['ask']!,
+                _ => toneNames[_settings.replyTone] ?? toneNames['none']!,
               },
               icon: Icons.edit_note_rounded,
-              onTap: _pickTone,
+              onTap: () => _open(
+                ReplyToneScreen(
+                  settings: _settings,
+                  accounts: widget.accounts,
+                  onChanged: _set,
+                ),
+              ),
+            ),
+            MenuRow(
+              'AI 모델',
+              '음성인식·읽기·요약 모델 받기와 삭제',
+              icon: Icons.memory_rounded,
+              onTap: () => _open(widget.aiModelsScreen(trail, _settings, _set)),
             ),
             MenuRow(
               '음성 설정',
-              '음성 모델, 목소리 변경',
+              '읽는 목소리 변경',
               icon: Icons.record_voice_over_outlined,
-              onTap: () => _open(widget.voiceScreen(trail)),
+              onTap: () => _open(widget.voiceScreen(trail, _settings, _set)),
             ),
             MenuRow(
               '알림 설정',

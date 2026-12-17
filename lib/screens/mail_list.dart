@@ -89,10 +89,18 @@ class MailFolderScreen extends StatefulWidget {
     this.onRead,
     this.onOpenAll,
     this.speech,
+    this.settings,
+    this.onSent,
   });
+
+  /// After a reply from a mail opened here goes out.
+  final VoidCallback? onSent;
 
   /// The recogniser, for replying and writing by voice; null hides the mic.
   final Recognizer? speech;
+
+  /// Passed to the mail screen, for a spoken reply Gemma writes up.
+  final AppSettings? settings;
 
   final List<String> from;
   final MailFolder folder;
@@ -364,6 +372,8 @@ class _MailFolderScreenState extends State<MailFolderScreen> {
                             onRead: _onRead,
                             autoRead: false,
                             speech: widget.speech,
+                            settings: widget.settings,
+                            onSent: widget.onSent,
                           ),
                         ),
                       ),
