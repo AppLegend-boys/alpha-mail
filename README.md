@@ -3,6 +3,17 @@
 여러 메일 계정을 한곳에 모아 보고, 말로 듣고 답하는 Android·iOS 앱입니다.
 음성인식, 요약, 답장 쓰기, 낭독은 모두 폰 안에서 처리합니다. 메일 내용과 음성은 외부 AI 서버로 보내지 않고, 앱이 통신하는 곳은 메일 서버(IMAP·SMTP)와 로그인(OAuth)뿐입니다.
 
+<p align="center">
+  <img src="docs/screenshots/home.png" width="19%" alt="홈: 안 읽은 메일을 읽어 줄지 묻는 카드">
+  <img src="docs/screenshots/list.png" width="19%" alt="안 읽은 메일 목록">
+  <img src="docs/screenshots/voice.png" width="19%" alt="음성 모드 첫 화면: 메일 계정 연결">
+  <img src="docs/screenshots/settings.png" width="19%" alt="설정 메뉴">
+  <img src="docs/screenshots/models.png" width="19%" alt="AI 모델: 모델 받기·삭제와 모바일 데이터 스위치">
+</p>
+<p align="center"><sub>홈 · 안 읽은 메일 · 음성 모드 · 설정 · AI 모델 (계정을 연결하기 전의 예시 메일)</sub></p>
+
+**이런 분께 맞아요**: 운전·이동 중처럼 화면을 보기 어려울 때 메일을 귀로 듣고 말로 답하고 싶은 분, 메일 내용이 외부 AI로 나가는 게 꺼려지는 분.
+
 ## 주요 기능
 
 - **메일 연동**: 네이버, Gmail, Outlook (IMAP으로 받고 SMTP로 보냄. Gmail·Outlook은 OAuth 로그인)
