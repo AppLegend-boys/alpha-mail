@@ -44,6 +44,37 @@ void main() {
     expect(mailKind(const Mail('', '', '', '', '')), MailKind.normal);
   });
 
+  test('recentLine: 최근 안 읽은 메일 수와 그중 중요한 메일 수, 광고는 뺌', () {
+    final inbox = MailInbox()..accounts = [account];
+    inbox.unreadTotal[account.address] = 481; // never shown
+    inbox.unread[account.address] = [
+      mail('n1'),
+      mail('n2'),
+      mail('(광고) a', bulk: true),
+    ];
+    expect(inbox.recentLine, '최근 안 읽은 메일 2건이 있어요');
+    expect(inbox.recentLine, isNot(contains('481')));
+    inbox.unread[account.address] = [
+      mail('i1', flagged: true),
+      mail('n1'),
+      mail('i2', sender: 'minji@a.com'),
+    ];
+    inbox.notifyListeners();
+    expect(inbox.recentCount, 3);
+    expect(inbox.recentLine, '최근 중요 메일 2건이 있어요');
+  });
+
+  test('lineFor: 넘겨 준 메일만 세고, mailKey는 계정·UID로 같은 메일을 가림', () {
+    final inbox = MailInbox()..accounts = [account];
+    final next = [mail('i1', flagged: true), mail('n1')];
+    expect(inbox.lineFor(next), '최근 중요 메일 1건이 있어요');
+    expect(inbox.lineFor([mail('n1')]), '최근 안 읽은 메일 1건이 있어요');
+    Mail withUid(int uid) =>
+        Mail('보낸이', 's', '', '', '', account: account, uid: uid);
+    expect(mailKey(withUid(1)), mailKey(withUid(1)));
+    expect(mailKey(withUid(1)), isNot(mailKey(withUid(2))));
+  });
+
   test('readOrder: 중요 → 일반 → 대량 발송, 광고 제외, 안에서는 받은 순서', () {
     final list = [
       mail('b1', bulk: true),
@@ -213,6 +244,14 @@ void aiTests() {
     }
     expect(calls, 4);
     expect(account.aiImportant, {1});
+  });
+
+  test('이어서 가져온 오래된 메일도 넘겨주면 판단함', () async {
+    final inbox = MailInbox(judge: (_) async => '중요')..accounts = [account];
+    inbox.unread[account.address] = [unread(9, '새 메일')];
+    await inbox.judgeImportance(account, [unread(3, '지난주 메일')]);
+    // Only the page handed over, not the first page again.
+    expect(account.aiImportant, {3});
   });
 
   test('판단은 저장되어 다시 켜도 묻지 않고, 계정을 지우면 같이 지움', () async {

@@ -62,7 +62,8 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       MailAccount a,
     ) async {
       try {
-        return await a.search(q).timeout(const Duration(seconds: 15));
+        // Long enough to read through [searchCandidates] mails' text.
+        return await a.search(q).timeout(const Duration(seconds: 30));
       } catch (e) {
         debugPrint('Search on ${a.address} failed: $e');
         failed.add(a.address);
@@ -79,6 +80,73 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
       failed: failed,
       accounts: accounts.length,
     );
+  }
+
+  /// The unread mail to read after [done]: what arrived since, then up to
+  /// 20 per account older than the oldest of [done] there (the page fetched
+  /// at launch holds only the newest 20). [done] and ads left out, important
+  /// first.
+  Future<List<Mail>> more(List<Mail> done) async {
+    final seen = {for (final m in done) mailKey(m)};
+    await refresh();
+    final older = await Future.wait([
+      for (final a in accounts)
+        if (_oldestUid(done, a) case final before?)
+          a
+              .fetchUnread(before: before)
+              .then(
+                (u) => u.mails,
+                onError: (Object e) {
+                  debugPrint('Older unread on ${a.address} failed: $e');
+                  return const <Mail>[];
+                },
+              )
+              .then((mails) => (a, mails)),
+    ]);
+    // Judged like the first page, so important mail goes first; waited for
+    // only briefly, the rest is judged behind the reading for next time.
+    // shortcut: 8 s is a guess; tune it once judging is timed on a phone.
+    await Future.any([
+      Future.wait([for (final (a, mails) in older) judgeImportance(a, mails)]),
+      Future<void>.delayed(const Duration(seconds: 8)),
+    ]);
+    return readOrder([
+      for (final m in mergeFound([
+        mails,
+        for (final (_, page) in older) page,
+      ], limit: 1 << 30))
+        if (seen.add(mailKey(m))) m,
+    ]);
+  }
+
+  static int? _oldestUid(List<Mail> mails, MailAccount account) {
+    int? oldest;
+    for (final m in mails) {
+      if (m.account?.address != account.address) continue;
+      if (m.uid case final uid? when oldest == null || uid < oldest) {
+        oldest = uid;
+      }
+    }
+    return oldest;
+  }
+
+  /// Important mail, read or not, newest first: the unread ones fetched
+  /// already and each account's newest [perAccount] mails.
+  // shortcut: read mail the model never judged (it judges unread only)
+  // counts as important only by the rules (starred, people written to).
+  Future<List<Mail>> important({int perAccount = 30}) async {
+    final recent = await Future.wait([
+      for (final a in accounts)
+        a.fetchRecent(limit: perAccount).catchError((Object e) {
+          debugPrint('Recent mail of ${a.service.label} failed: $e');
+          return <Mail>[];
+        }),
+    ]);
+    final seen = <String>{};
+    return [
+      for (final m in [...mails, ...recent.expand((l) => l)])
+        if (mailKind(m) == MailKind.important && seen.add(mailKey(m))) m,
+    ]..sort((a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)));
   }
 
   /// What gets read aloud: important first, without ads.
@@ -99,6 +167,24 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
   int get toReadCount => accounts.isEmpty
       ? toRead.length
       : accounts.fold(0, (n, a) => n + toReadIn(a));
+
+  /// The recent unread mails a reading covers (ads left out), not the
+  /// server's count of every unread mail, which can be hundreds.
+  int get recentCount => toRead.length;
+
+  int get recentImportant => _importantIn(toRead);
+
+  static int _importantIn(List<Mail> mails) =>
+      mails.where((m) => mailKind(m) == MailKind.important).length;
+
+  /// "최근 중요 메일 3건이 있어요", or "최근 안 읽은 메일 20건이 있어요" when
+  /// none is important. Short, so the voice home's mic doesn't cover it.
+  String get recentLine => lineFor(toRead);
+
+  /// [recentLine] for [mails] (the ones still to read).
+  String lineFor(List<Mail> mails) => _importantIn(mails) > 0
+      ? '최근 중요 메일 ${_importantIn(mails)}건이 있어요'
+      : '최근 안 읽은 메일 ${mails.length}건이 있어요';
 
   /// Home's line about the mails fetched (each account's newest unread, not
   /// all of them); null when none is important or advertising.
@@ -238,13 +324,14 @@ class MailInbox extends ChangeNotifier with SafeNotifier {
 
   /// Adds what the model finds among the unread to what the rules found.
   /// Without the model, or if it fails, the rules stand alone.
-  Future<void> judgeImportance(MailAccount account) =>
-      _judging = _judging.then((_) => _judgeUnread(account));
+  /// Judges [account]'s unread mail, or [mails] of it (an older page).
+  Future<void> judgeImportance(MailAccount account, [List<Mail>? mails]) =>
+      _judging = _judging.then((_) => _judgeUnread(account, mails));
 
-  Future<void> _judgeUnread(MailAccount account) async {
+  Future<void> _judgeUnread(MailAccount account, List<Mail>? mails) async {
     final judged = _verdicts[account.address] ??= {};
     final asked = [
-      for (final m in unread[account.address] ?? const <Mail>[])
+      for (final m in mails ?? unread[account.address] ?? const <Mail>[])
         if (!judged.containsKey(m.uid) &&
             (mailKind(m) == MailKind.normal || mailKind(m) == MailKind.bulk))
           m,

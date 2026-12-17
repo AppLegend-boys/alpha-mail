@@ -1,10 +1,11 @@
-import 'dart:async';
-
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/mail_account.dart';
 import 'package:alpha_mail/screens/my_info.dart';
 import 'package:alpha_mail/screens/onboarding.dart';
+import 'package:alpha_mail/screens/reply_tone.dart';
 import 'package:alpha_mail/screens/settings.dart';
+import 'package:alpha_mail/voice/model_downloads.dart';
+import 'package:alpha_mail/voice/speech.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,19 +16,27 @@ void main() {
   Future<void> pumpOnboarding(
     WidgetTester tester, {
     List<MailAccount> accounts = const [],
-    Future<bool> Function()? summaryReady,
+    ModelDownloads? downloads,
   }) async {
     saved = [];
     done = 0;
     await tester.pumpWidget(
       MaterialApp(
+        // As in main.dart: a full-width minimum that breaks buttons in a row.
+        theme: ThemeData(
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(50),
+            ),
+          ),
+        ),
         home: OnboardingScreen(
           settings: const AppSettings(),
           onChanged: saved.add,
           accounts: accounts,
           onConnect: () {},
           onDone: () => done++,
-          summaryReady: summaryReady ?? () async => false,
+          downloads: downloads,
         ),
       ),
     );
@@ -78,28 +87,49 @@ void main() {
     expect(done, 0);
   });
 
-  testWidgets('계정이 없으면 "전에 보낸 메일 말투"를 고를 수 없음', (tester) async {
+  testWidgets('말투는 "선택하지 않음"과 "단정한 말투" 둘뿐이고 고른 값이 저장됨', (tester) async {
     await pumpOnboarding(tester);
     for (var i = 0; i < 3; i++) {
       await next(tester);
     }
-    expect(find.text('전에 보낸 메일 말투'), findsOneWidget);
     expect(find.text('마무리 인사'), findsOneWidget);
-    final chip = tester.widget<ChoiceChip>(
-      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
+    expect(find.text('내 보낸 메일 말투'), findsNothing);
+    expect(find.text('전에 보낸 메일 말투'), findsNothing);
+    expect(find.text('처음 쓸 때 물어봄'), findsNothing);
+    final none = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '선택하지 않음'),
     );
-    expect(chip.onSelected, isNull);
+    expect(none.selected, isTrue);
+    await tester.tap(find.text('단정한 말투'));
+    await tester.pump();
+    await next(tester);
+    expect(saved.last.replyTone, 'neat');
   });
 
-  testWidgets('5단계는 안내 글만, 시작하기로 onboarded 저장 후 닫음', (tester) async {
+  testWidgets('이전은 1단계에는 없고, 누르면 앞 단계로 가며 입력은 남음', (tester) async {
+    await pumpOnboarding(tester);
+    expect(find.text('이전'), findsNothing);
+    await next(tester);
+    await tester.enterText(find.byType(TextField).first, '박건우');
+    await tester.tap(find.text('이전'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 5'), findsOneWidget);
+    expect(find.text('이전'), findsNothing);
+    expect(saved.last.fullName, '박건우');
+    expect(done, 0);
+  });
+
+  testWidgets('5단계는 모델 안내(받기 큐 없이는 버튼 없음), 시작하기로 onboarded 저장 후 닫음', (
+    tester,
+  ) async {
     await pumpOnboarding(tester);
     for (var i = 0; i < 4; i++) {
       await next(tester);
     }
+    expect(find.text('AI 모델 받기'), findsOneWidget);
     expect(find.textContaining('마이크'), findsWidgets);
     expect(find.textContaining('알림'), findsWidgets);
-    expect(find.textContaining('받기'), findsNothing);
-    expect(find.textContaining('다운로드'), findsNothing);
+    expect(find.widgetWithText(FilledButton, '받기'), findsNothing);
     expect(find.text('다음'), findsNothing);
     await tester.tap(find.text('시작하기'));
     await tester.pumpAndSettle();
@@ -140,69 +170,6 @@ void main() {
     expect(done, 1); // closes once
   });
 
-  testWidgets('말투를 만드는 동안 뒤로는 무시', (tester) async {
-    final note = Completer<String?>();
-    final stalled = _StalledAccount(note);
-    await pumpOnboarding(
-      tester,
-      accounts: [stalled],
-      summaryReady: () async => true,
-    );
-    for (var i = 0; i < 3; i++) {
-      await next(tester);
-    }
-    await tester.tap(find.text('전에 보낸 메일 말투'));
-    await tester.pump();
-    expect(find.text('말투를 확인하고 있어요'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(done, 0);
-    expect(saved.where((s) => s.onboarded), isEmpty);
-    note.complete(null);
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('요약 모델이 없으면 계정이 있어도 "전에 보낸 메일 말투"를 못 고르고 안내가 보임', (tester) async {
-    await pumpOnboarding(tester, accounts: [MailAccount('me', 'pw')]);
-    for (var i = 0; i < 3; i++) {
-      await next(tester);
-    }
-    expect(find.textContaining('요약 모델을 받은 뒤'), findsOneWidget);
-    final chip = tester.widget<ChoiceChip>(
-      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
-    );
-    expect(chip.onSelected, isNull);
-  });
-
-  testWidgets('요약 모델과 계정이 있으면 "전에 보낸 메일 말투"를 고를 수 있음', (tester) async {
-    await pumpOnboarding(
-      tester,
-      accounts: [MailAccount('me', 'pw')],
-      summaryReady: () async => true,
-    );
-    for (var i = 0; i < 3; i++) {
-      await next(tester);
-    }
-    expect(find.textContaining('요약 모델을 받은 뒤'), findsNothing);
-    final chip = tester.widget<ChoiceChip>(
-      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
-    );
-    expect(chip.onSelected, isNotNull);
-  });
-  testWidgets('요약 확인이 실패해도 단계가 그려지고 "전에 보낸 메일 말투"는 못 고름', (tester) async {
-    await pumpOnboarding(
-      tester,
-      accounts: [MailAccount('me', 'pw')],
-      summaryReady: () async => throw StateError('no'),
-    );
-    for (var i = 0; i < 3; i++) {
-      await next(tester);
-    }
-    final chip = tester.widget<ChoiceChip>(
-      find.widgetWithText(ChoiceChip, '전에 보낸 메일 말투'),
-    );
-    expect(chip.onSelected, isNull);
-  });
   Future<void> pumpSettings(WidgetTester tester, AppSettings settings) {
     saved = [];
     return tester.pumpWidget(
@@ -213,11 +180,119 @@ void main() {
           settings: settings,
           onChanged: saved.add,
           accountsScreen: (_) => const SizedBox(),
-          voiceScreen: (_) => const SizedBox(),
+          voiceScreen: (_, _, _) => const SizedBox(),
+          aiModelsScreen: (_, _, _) => const SizedBox(),
         ),
       ),
     );
   }
+
+  testWidgets('5단계 모델 받기: 모델마다 받기 버튼, 하나 받는 중이면 나머지 받기는 잠김', (tester) async {
+    final downloads = ModelDownloads(onDone: (_) async {});
+    addTearDown(downloads.dispose);
+    await pumpOnboarding(tester, downloads: downloads);
+    for (var i = 0; i < 4; i++) {
+      await next(tester);
+    }
+    await tester.pump();
+    expect(find.text('음성 인식'), findsOneWidget);
+    expect(find.text('읽기 목소리'), findsOneWidget);
+    expect(find.text('요약·답장'), findsNothing);
+    expect(find.text('약 240MB'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '받기'), findsNWidgets(2));
+    // One at a time: while the speech model comes, the read voice waits.
+    downloads.downloading = SpeechModel.senseVoice;
+    downloads.notifyListeners();
+    await tester.pump();
+    expect(find.textContaining('받는 중 0%'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '받기').first)
+          .onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('온보딩 말투 단계: 이미 "내 보낸 메일 말투"로 저장돼 있으면 그 칩이 선택돼 보임', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingScreen(
+          settings: const AppSettings(
+            replyTone: 'past',
+            replyToneNote: '짧고 단정함',
+          ),
+          onChanged: (_) {},
+          accounts: const [],
+          onConnect: () {},
+          onDone: () {},
+        ),
+      ),
+    );
+    for (var i = 0; i < 3; i++) {
+      await next(tester);
+    }
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, '내 보낸 메일 말투'),
+    );
+    expect(chip.selected, isTrue);
+  });
+
+  testWidgets('설정의 답장 말투 화면: 고르면 저장, 계정이 없으면 보낸 메일 분석은 안내만', (tester) async {
+    await pumpSettings(tester, const AppSettings());
+    expect(find.text('선택하지 않음'), findsOneWidget);
+    await tester.tap(find.text('답장 말투'));
+    await tester.pumpAndSettle();
+    expect(find.text('내 보낸 메일 말투'), findsOneWidget);
+    await tester.tap(find.text('단정한 말투'));
+    await tester.pumpAndSettle();
+    expect(saved.last.replyTone, 'neat');
+    await tester.tap(find.text('내 보낸 메일 말투'));
+    await tester.pumpAndSettle();
+    expect(find.text('메일 계정을 먼저 연결해 주세요'), findsOneWidget);
+    expect(saved.last.replyTone, 'neat');
+  });
+
+  testWidgets('보낸 메일 고르기: 최신 3통이 켜져 있고 최대 3통, 끄면 다른 것을 켤 수 있음', (tester) async {
+    final mails = [
+      for (var i = 1; i <= 5; i++) Mail('김님에게', '제목$i', '본문$i', '', ''),
+    ];
+    tester.view.physicalSize = const Size(800, 1600); // all five rows fit
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    List<Mail>? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => picked = await showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              builder: (_) => SentMailPicker(mails),
+            ),
+            child: const Text('열기'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('열기'));
+    await tester.pumpAndSettle();
+    CheckboxListTile tile(String t) =>
+        tester.widget(find.widgetWithText(CheckboxListTile, t));
+    expect(tile('제목1').value, isTrue);
+    expect(tile('제목3').value, isTrue);
+    expect(tile('제목4').value, isFalse);
+    expect(tile('제목4').onChanged, isNull); // already 3
+    await tester.tap(find.text('제목2')); // off
+    await tester.pump();
+    expect(tile('제목4').onChanged, isNotNull);
+    await tester.tap(find.text('제목4'));
+    await tester.pump();
+    await tester.tap(find.textContaining('이 메일로 분석'));
+    await tester.pumpAndSettle();
+    expect(picked!.map((m) => m.subject), ['제목1', '제목3', '제목4']);
+  });
 
   testWidgets('설정의 "내 정보" 부제: 성명이 있으면 성명, 없으면 "아직 없어요"', (tester) async {
     await pumpSettings(tester, const AppSettings(fullName: '박건우'));
@@ -257,19 +332,4 @@ void main() {
     expect(last!.phone, '010-1234-5678');
     expect(last!.phoneInSignature, isFalse);
   });
-}
-
-/// Its sent mail never arrives until [wait] completes, so the 말투 note stays busy.
-class _StalledAccount extends MailAccount {
-  _StalledAccount(this.wait) : super('me', 'pw');
-  final Completer<String?> wait;
-  @override
-  Future<List<Mail>> fetchRecent({
-    int limit = 20,
-    MailFolder folder = MailFolder.all,
-    int? before,
-  }) async {
-    await wait.future;
-    return [];
-  }
 }

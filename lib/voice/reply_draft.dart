@@ -21,37 +21,45 @@ class ReplyDraft {
 
 final _blank = RegExp(r'\[([^\[\]\n]+)\]');
 
-bool hasBlank(String text) => _blank.hasMatch(text);
-
 /// True while any of [blanks] (each with its brackets) is still in [body].
 bool openBlank(String body, List<String> blanks) => blanks.any(body.contains);
 
-/// Gemma's "body, a `===` line, then `[label] question` lines". Null when the
-/// blanks and the questions don't match one to one.
+/// A line that is a question for a blank: `[label] question`, maybe with a
+/// list bullet ("- ", "* ", "• ", "1. ", "1) ") a small model adds.
+final _question = RegExp(r'^\s*(?:[-*•]|\d+[.)])?\s*\[([^\[\]]+)\]\s*(\S.*)$');
+
+/// Gemma's "body, a `===` line, then `[label] question` lines", read
+/// leniently since a small model often slips: each `[label]` in the body is
+/// one blank, whatever the number of times it appears; a blank with no
+/// question gets a plain one; questions for labels not in the body, lines
+/// that aren't questions, and anything after a second `===` are dropped.
+/// Null only when there is no body, or the questions were written into it
+/// without a `===`.
 ReplyDraft? parseReplyDraft(String raw) {
   final parts = raw.split(RegExp(r'^===[ \t]*$', multiLine: true));
-  if (parts.length > 2) return null;
   final text = parts[0].trim();
   if (text.isEmpty) return null;
-  final labels = [for (final m in _blank.allMatches(text)) m[1]!.trim()];
-  if (labels.toSet().length != labels.length) return null;
-  final blanks = <Blank>[];
-  for (final line in (parts.length == 2 ? parts[1] : '').split('\n')) {
-    if (line.trim().isEmpty) continue;
-    // Small models may add a list bullet: "- ", "* ", "• ", "1. ", "1) ".
-    final m = RegExp(
-      r'^\s*(?:[-*•]|\d+[.)])?\s*\[([^\[\]]+)\]\s*(\S.*)$',
-    ).firstMatch(line);
-    if (m == null) return null;
-    blanks.add(Blank(m[1]!.trim(), m[2]!.trim()));
+  // No separator, yet question lines in the body: they would be sent.
+  final asks = RegExp(
+    r'^\s*(?:[-*•]|\d+[.)])?\s*\[[^\[\]]+\]\s+\S.*[?？]\s*$',
+    multiLine: true,
+  );
+  if (parts.length == 1 && asks.hasMatch(text)) return null;
+  final asked = <String, String>{};
+  for (final line in (parts.length >= 2 ? parts[1] : '').split('\n')) {
+    final m = _question.firstMatch(line);
+    if (m != null) asked.putIfAbsent(m[1]!.trim(), () => m[2]!.trim());
   }
-  final asked = blanks.map((b) => b.label).toList();
-  if (asked.toSet().length != asked.length) return null;
-  if (!(asked.toSet().containsAll(labels) &&
-      labels.toSet().containsAll(asked))) {
-    return null;
-  }
-  return ReplyDraft(text: text, blanks: blanks);
+  final labels = <String>{
+    for (final m in _blank.allMatches(text)) m[1]!.trim(),
+  };
+  return ReplyDraft(
+    text: text,
+    blanks: [
+      for (final label in labels)
+        Blank(label, asked[label] ?? '$label에 넣을 내용을 말씀해 주세요.'),
+    ],
+  );
 }
 
 /// A spoken answer as it goes into the text: no polite ending, no stops, no
@@ -79,21 +87,6 @@ List<String> blanksIn(String text) =>
     {for (final m in _blank.allMatches(text)) m[0]!}.toList();
 
 String _tight(String said) => said.replaceAll(RegExp(r'[\s.!?,]'), '');
-
-// A number said alone, as in "1번", "두 번째", "둘째요", "일 번으로 해 줘".
-const _picked = r'(번|번째|째)?(이요|요|으로|로)?(해|해요|해줘|할게|할게요|하자)?$';
-
-/// 'neat' for 단정한 말투 (1), 'past' for 전에 보낸 메일 말투 (2), null when
-/// unclear or both.
-String? parseToneChoice(String said) {
-  final t = _tight(said);
-  final neat = RegExp('^(1|일|하나|첫)$_picked').hasMatch(t) || t.contains('단정');
-  final past =
-      RegExp('^(2|이|둘|두)$_picked').hasMatch(t) ||
-      t.contains('전에') ||
-      t.contains('보낸');
-  return neat == past ? null : (neat ? 'neat' : 'past');
-}
 
 /// "몰라", "잘 모르겠어요", "나중에" said alone, giving up on a blank. Not
 /// "나중에 다시 드릴게요", which can be the answer.

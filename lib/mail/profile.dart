@@ -13,6 +13,16 @@ String callName(String fullName) {
   return fullName.trim();
 }
 
+/// A reply's first line: "안녕하세요. 경영지원팀 박건우입니다.", or just
+/// "안녕하세요." without a name.
+String replyGreeting(AppSettings s) {
+  final who = [
+    s.affiliation.trim(),
+    s.fullName.trim(),
+  ].where((p) => p.isNotEmpty).join(' ');
+  return s.fullName.trim().isEmpty ? '안녕하세요.' : '안녕하세요. $who입니다.';
+}
+
 /// 마무리 인사; '' for none. Unknown values fall back to the default.
 String closingPhrase(String closing) => switch (closing) {
   'wish' => '좋은 하루 보내세요.',
@@ -25,14 +35,6 @@ String signOffWord(String signOff) => switch (signOff) {
   'ollim' => '올림',
   'none' => '',
   _ => '드림',
-};
-
-/// What the mail is for, as a hint line for the model.
-String purposeNote(String purpose) => switch (purpose) {
-  'work' => '업무 메일이라 격식 있게',
-  'school' => '학교(교수·조교)와 주고받는 정중한 글',
-  'personal' => '개인 메일이라 부드럽게',
-  _ => '',
 };
 
 /// Name (+ 끝말), then 소속, then 연락처 only if [phoneInSignature]. '' without a name.
@@ -92,9 +94,35 @@ String recipientForSpeech(String address, {Mail? answering}) {
           m.address.toLowerCase() == address.toLowerCase()
       ? m.from.trim()
       : '';
-  return n.isNotEmpty && !n.contains('@')
-      ? n
-      : address.replaceFirst('@', ' 골뱅이 ');
+  if (n.isNotEmpty && !n.contains('@')) return n;
+  // A long generated ID (reply+AO2YXB…@reply.github.com) means nothing
+  // read aloud; the place it goes does. A long name people chose
+  // (kim.minji.marketing.team) is still read whole.
+  final at = address.indexOf('@');
+  if (at > 20 && _generated(address.substring(0, at))) {
+    return '${address.substring(at + 1)} 주소';
+  }
+  return address.replaceFirst('@', ' 골뱅이 ');
+}
+
+/// A tag (+…), or one unbroken run of 16 or more characters.
+bool _generated(String local) =>
+    local.contains('+') ||
+    local.split(RegExp(r'[._-]')).any((w) => w.length >= 16);
+
+/// Said before a spoken reply when it goes somewhere other than the
+/// sender (a Reply-To, like GitHub's, which posts it on the issue); '' when
+/// it goes to the sender.
+String replyElsewhereWarning(String address, Mail? answering) {
+  final m = answering;
+  if (m == null ||
+      m.senderAddress.isEmpty ||
+      address.toLowerCase() == m.senderAddress.toLowerCase()) {
+    return '';
+  }
+  final who = m.from.trim().isEmpty ? '보낸 사람이' : '${m.from.trim()} 님이';
+  return '주의하세요. 이 답장은 $who 아니라 '
+      '${recipientForSpeech(address)}로 가요. ';
 }
 
 /// The user's signature from [s]; '' without a name.
@@ -105,7 +133,3 @@ String signatureOf(AppSettings s) => buildSignature(
   phoneInSignature: s.phoneInSignature,
   signOff: s.signOff,
 );
-
-/// The reply as sent: [body] signed once from [s]; unchanged without a name.
-String outgoingReply(String body, AppSettings s) =>
-    withSignature(body, signatureOf(s));

@@ -5,6 +5,7 @@ import 'package:background_downloader/background_downloader.dart' as bd;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
 
+import '../voice/model_downloads.dart';
 import 'mail.dart';
 
 /// What of [text] the model reads: a short mail whole, and for a long one the
@@ -66,8 +67,14 @@ class Summarizer {
   Summarizer._();
   static final instance = Summarizer._();
 
+  // Pinned: on 2026-12-14 main got a new build that this flutter_gemma's
+  // LiteRT-LM can't open ("Weights section offset is only supported for GPU
+  // backend"). Move both together, after checking it opens on a phone.
   static const _url =
-      'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm';
+      'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/0cf3bf1bda4b23e529296ca85ea8ba97807e027c/gemma-4-E2B-it.litertlm';
+
+  /// The pinned file's size, to tell it from the build main served.
+  static const bytes = 2588147712;
   static const _file = 'gemma-4-E2B-it.litertlm';
   static const sizeLabel = '2.6GB';
 
@@ -122,14 +129,22 @@ class Summarizer {
           '요약 모델을 내려받고 있어요',
           '{progress} 받았어요. 앱을 닫아도 계속 받아요',
         ),
-        complete: const bd.TaskNotification('요약 모델을 다 받았어요', '메일을 열면 바로 요약해요'),
+        complete: const bd.TaskNotification(
+          '요약 모델을 다 받았어요',
+          '이제 중요 메일 분류·요약·답장 초안을 써요',
+        ),
         error: const bd.TaskNotification('요약 모델을 받지 못했어요', '앱을 열고 다시 받아 주세요'),
         progressBar: true,
       );
     // Leftovers of flutter_gemma's own downloader, used by an early build.
     await downloader.cancelAll(group: 'smart_downloads');
     // Still running from an earlier session, or paused by Android.
-    if (await downloader.taskForId(_task.taskId) != null) progress.value = 0;
+    // The saved record has how far it got and whether it is still queued.
+    if (await downloader.taskForId(_task.taskId) != null) {
+      final record = await downloader.database.recordForId(_task.taskId);
+      progress.value = ((record?.progress ?? 0).clamp(0, 1) * 100).floor();
+      waiting.value = record != null && waitingForNetwork(record.status);
+    }
     final paused = await downloader.database.allRecordsWithStatus(
       bd.TaskStatus.paused,
       group: _group,
@@ -140,12 +155,34 @@ class Summarizer {
         progress.value ??= (record.progress * 100).floor();
       }
     }
+    // A finished file of another build (main's, fetched before the pin)
+    // never opens: dropped, so it's fetched again on Wi-Fi.
+    final file = await _path;
+    if (await downloader.taskForId(_task.taskId) == null &&
+        await file.exists() &&
+        await file.length() != bytes) {
+      debugPrint('summary model of another build, deleted');
+      await file.delete();
+    }
     await FlutterGemma.initialize();
   }
 
+  /// Shows "waiting" only once queued for a while: a resume (the mobile
+  /// data switch, Android's 9-minute restart) queues it for a moment too.
+  Timer? _waitingSoon;
+
   void _onStatus(bd.TaskStatusUpdate update) {
+    _waitingSoon?.cancel();
     switch (update.status) {
+      case bd.TaskStatus.enqueued || bd.TaskStatus.waitingToRetry:
+        _waitingSoon = Timer(
+          const Duration(seconds: 3),
+          () => waiting.value = true,
+        );
+      case bd.TaskStatus.running:
+        waiting.value = false;
       case bd.TaskStatus.complete:
+        waiting.value = false;
         failed = false;
         progress.value = null;
       case bd.TaskStatus.failed || bd.TaskStatus.notFound:
@@ -153,9 +190,11 @@ class Summarizer {
           'summary model download failed: '
           '${update.responseStatusCode} ${update.exception?.description}',
         );
+        waiting.value = false;
         failed = true;
         progress.value = null;
       case bd.TaskStatus.canceled:
+        waiting.value = false;
         progress.value = null;
       default:
     }
@@ -169,6 +208,12 @@ class Summarizer {
   /// One summary at a time; the model holds a single session.
   Future<void> _lock = Future.value();
 
+  /// No token for this long means a stuck answer: it is cancelled, so the
+  /// lock frees and later commands, summaries and judging still run. The
+  /// first token waits longer: reading a long prompt on a phone CPU is slow.
+  static const _stalled = Duration(seconds: 30);
+  static const _firstToken = Duration(minutes: 2);
+
   /// The OS downloader writes the file under its name only once complete.
   Future<bool> get installed async {
     await _ready();
@@ -179,13 +224,53 @@ class Summarizer {
   Future<void> download() async {
     await _ready();
     if (progress.value != null) return;
-    failed = false;
     progress.value = 0;
-    final downloader = bd.FileDownloader();
     // Lets the progress notification show while the app is closed; the
     // download works without it.
-    await downloader.permissions.request(bd.PermissionType.notifications);
-    if (!await downloader.enqueue(_task)) {
+    await bd.FileDownloader().permissions.request(
+      bd.PermissionType.notifications,
+    );
+    await _enqueue(_task);
+  }
+
+  /// Queued but not started: waiting for Wi-Fi ([applyMobileData]) or for
+  /// any working connection.
+  final waiting = ValueNotifier<bool>(false);
+
+  /// Stops a download or removes the model, after any summary running.
+  /// False if the file couldn't be removed.
+  Future<bool> delete() async {
+    await _ready();
+    await bd.FileDownloader().cancelTaskWithId(_task.taskId);
+    // Held, so no summary or judging opens the model while it goes.
+    final prior = _lock;
+    final release = Completer<void>();
+    _lock = release.future;
+    try {
+      await prior;
+      await _dropChat();
+      final model = _model;
+      _model = null;
+      try {
+        await model?.close();
+      } catch (_) {}
+      _done.clear();
+      final file = await _path;
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      return false;
+    } finally {
+      release.complete();
+    }
+    _waitingSoon?.cancel();
+    waiting.value = false;
+    progress.value = null;
+    return true;
+  }
+
+  Future<void> _enqueue(bd.DownloadTask task) async {
+    failed = false;
+    if (!await bd.FileDownloader().enqueue(task)) {
       failed = true;
       progress.value = null;
     }
@@ -212,8 +297,12 @@ class Summarizer {
         preferredBackend: PreferredBackend.cpu,
       );
     }
+    _model = model;
     return model.createChat(temperature: 0.2, topK: 1);
   }
+
+  /// The loaded model, which holds the file open until closed.
+  InferenceModel? _model;
 
   /// The summary of [mail] so far, growing as the model writes it.
   Stream<String> summarize(Mail mail) async* {
@@ -236,7 +325,11 @@ class Summarizer {
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: _prompt(mail), isUser: true));
       var text = '';
-      await for (final response in chat.generateChatResponseAsync()) {
+      await for (final response in stallGuard(
+        chat.generateChatResponseAsync(),
+        first: _firstToken,
+        gap: _stalled,
+      )) {
         if (response is TextResponse) {
           text += response.token;
           yield '${summaryLabel(mail)}${text.trim()}';
@@ -244,6 +337,12 @@ class Summarizer {
       }
       finished = true;
       _done[key] = '${summaryLabel(mail)}${text.trim()}';
+    } on TimeoutException {
+      // Stopped before the session is closed under it.
+      await chat?.stopGeneration().catchError((_) {});
+      finished = true;
+      await _dropChat();
+      rethrow;
     } finally {
       // Left the screen mid-summary: stop so the next one isn't kept waiting.
       if (!finished) await chat?.stopGeneration().catchError((_) {});
@@ -259,21 +358,40 @@ class Summarizer {
     final release = Completer<void>();
     _lock = release.future;
     await prior;
+    InferenceChat? chat;
     try {
-      final chat = await (_chat ??= _open().catchError((Object e) {
+      chat = await (_chat ??= _open().catchError((Object e) {
         _chat = null;
         throw e;
       }));
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
       final text = StringBuffer();
-      await for (final response in chat.generateChatResponseAsync()) {
+      await for (final response in stallGuard(
+        chat.generateChatResponseAsync(),
+        first: _firstToken,
+        gap: _stalled,
+      )) {
         if (response is TextResponse) text.write(response.token);
       }
       return text.toString().trim();
+    } on TimeoutException {
+      await chat?.stopGeneration().catchError((_) {});
+      await _dropChat();
+      rethrow;
     } finally {
       release.complete();
     }
+  }
+
+  /// After a stalled answer the session may be wedged: it's closed, and the
+  /// next call opens a fresh one instead of stalling again.
+  Future<void> _dropChat() async {
+    final stuck = _chat;
+    _chat = null;
+    try {
+      await (await stuck)?.close();
+    } catch (_) {}
   }
 
   static String _prompt(Mail mail) {
@@ -288,5 +406,24 @@ class Summarizer {
         '날짜·마감·금액이 있으면 꼭 넣고, '
         '링크와 웹 주소는 빼 주세요.\n\n'
         '보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
+  }
+}
+
+/// [source], failing with a [TimeoutException] when nothing comes within
+/// [first] at the start or within [gap] after that.
+Stream<T> stallGuard<T>(
+  Stream<T> source, {
+  required Duration first,
+  required Duration gap,
+}) async* {
+  final tokens = StreamIterator(source);
+  try {
+    var wait = first;
+    while (await tokens.moveNext().timeout(wait)) {
+      yield tokens.current;
+      wait = gap;
+    }
+  } finally {
+    await tokens.cancel();
   }
 }

@@ -59,11 +59,6 @@ void main() {
     expect(signOffWord('ollim'), '올림');
     expect(signOffWord('none'), '');
     expect(signOffWord('x'), '드림');
-    expect(purposeNote('work'), '업무 메일이라 격식 있게');
-    expect(purposeNote('school'), '학교(교수·조교)와 주고받는 정중한 글');
-    expect(purposeNote('personal'), '개인 메일이라 부드럽게');
-    expect(purposeNote(''), '');
-    expect(purposeNote('x'), '');
   });
 
   test('AppSettings profile fields', () {
@@ -74,7 +69,6 @@ void main() {
       phoneInSignature: true,
       closing: 'wish',
       signOff: 'ollim',
-      purpose: 'work',
       onboarded: true,
     );
     final r = AppSettings.fromJson(s.toJson());
@@ -84,7 +78,6 @@ void main() {
     expect(r.phoneInSignature, isTrue);
     expect(r.closing, 'wish');
     expect(r.signOff, 'ollim');
-    expect(r.purpose, 'work');
     expect(r.onboarded, isTrue);
 
     final old = AppSettings.fromJson({'listSize': 10});
@@ -93,16 +86,10 @@ void main() {
     expect(old.onboarded, isFalse);
     expect(old.closing, 'thanks');
     expect(old.signOff, 'deurim');
-    expect(old.purpose, '');
 
-    final bad = AppSettings.fromJson({
-      'closing': 'foo',
-      'signOff': 3,
-      'purpose': 'foo',
-    });
+    final bad = AppSettings.fromJson({'closing': 'foo', 'signOff': 3});
     expect(bad.closing, 'thanks');
     expect(bad.signOff, 'deurim');
-    expect(bad.purpose, '');
 
     expect(s.copyWith(fullName: '').fullName, '');
   });
@@ -162,63 +149,112 @@ void main() {
     });
   });
 
+  test('GitHub 같은 다른 답장 주소는 경고하고, 긴 ID 대신 어디로 가는지만 말함', () {
+    const github = Mail(
+      '노신용',
+      '[App-Legend/POPOL-ing] Issue #223',
+      '',
+      '',
+      '',
+      address: 'reply+AO2YXB7KJBVIOCIW72DMHWLLRTMBXEVBNHHQ@reply.github.com',
+      senderAddress: 'notifications@github.com',
+    );
+    expect(
+      recipientForSpeech(github.address, answering: github),
+      'reply.github.com 주소',
+    );
+    expect(
+      replyElsewhereWarning(github.address, github),
+      '주의하세요. 이 답장은 노신용 님이 아니라 reply.github.com 주소로 가요. ',
+    );
+    const direct = Mail(
+      '노신용',
+      '안녕',
+      '',
+      '',
+      '',
+      address: 'shtlsdyd@naver.com',
+      senderAddress: 'shtlsdyd@naver.com',
+    );
+    expect(replyElsewhereWarning(direct.address, direct), '');
+    expect(replyElsewhereWarning('a@b.com', null), '');
+  });
+
+  test('사람이 쓰는 긴 주소는 그대로 읽고, 만들어진 ID만 줄임', () {
+    expect(
+      recipientForSpeech('kim.minji.marketing.team@gmail.com'),
+      'kim.minji.marketing.team 골뱅이 gmail.com',
+    );
+    expect(
+      recipientForSpeech('noreply+a1b2c3d4e5f6g7h8@mailer.example.com'),
+      'mailer.example.com 주소',
+    );
+    expect(
+      recipientForSpeech('AO2YXB7KJBVIOCIW72DMHWLLRT@bounce.example.com'),
+      'bounce.example.com 주소',
+    );
+  });
+
   test('recipientForSpeech survives speakable', () {
     final spoken = speakable(recipientForSpeech('minji@naver.com'));
     expect(spoken, contains('minji'));
-    expect(spoken, contains('naver'));
+    expect(spoken, contains('네이버'));
     expect(spoken, isNot(contains('이메일 주소')));
   });
 
-  test('recipientForSpeech says the name only for the sender\'s own address', () {
-    const fromMinji = Mail(
-      '김민지',
-      '회의',
-      '',
-      '',
-      '',
-      address: 'minji@naver.com',
-      senderAddress: 'minji@naver.com',
-    );
-    expect(
-      recipientForSpeech('Minji@naver.com', answering: fromMinji),
-      '김민지',
-    );
-    // Edited by the user: the address.
-    expect(
-      recipientForSpeech('other@naver.com', answering: fromMinji),
-      'other 골뱅이 naver.com',
-    );
-    // Reply-To differs from the sender: the address it really goes to.
-    const replyTo = Mail(
-      '김민지',
-      '회의',
-      '',
-      '',
-      '',
-      address: 'team@corp.com',
-      senderAddress: 'minji@naver.com',
-    );
-    final spoken = speakable(
-      recipientForSpeech('team@corp.com', answering: replyTo),
-    );
-    expect(spoken, contains('team'));
-    expect(spoken, contains('corp'));
-    expect(spoken, isNot(contains('김민지')));
-    // A "name" that is just the address is spelled out instead.
-    const noName = Mail(
-      'minji@naver.com',
-      '회의',
-      '',
-      '',
-      '',
-      address: 'minji@naver.com',
-      senderAddress: 'minji@naver.com',
-    );
-    expect(
-      recipientForSpeech('minji@naver.com', answering: noName),
-      'minji 골뱅이 naver.com',
-    );
-  });
+  test(
+    'recipientForSpeech says the name only for the sender\'s own address',
+    () {
+      const fromMinji = Mail(
+        '김민지',
+        '회의',
+        '',
+        '',
+        '',
+        address: 'minji@naver.com',
+        senderAddress: 'minji@naver.com',
+      );
+      expect(
+        recipientForSpeech('Minji@naver.com', answering: fromMinji),
+        '김민지',
+      );
+      // Edited by the user: the address.
+      expect(
+        recipientForSpeech('other@naver.com', answering: fromMinji),
+        'other 골뱅이 naver.com',
+      );
+      // Reply-To differs from the sender: the address it really goes to.
+      const replyTo = Mail(
+        '김민지',
+        '회의',
+        '',
+        '',
+        '',
+        address: 'team@corp.com',
+        senderAddress: 'minji@naver.com',
+      );
+      final spoken = speakable(
+        recipientForSpeech('team@corp.com', answering: replyTo),
+      );
+      expect(spoken, contains('team'));
+      expect(spoken, contains('corp'));
+      expect(spoken, isNot(contains('김민지')));
+      // A "name" that is just the address is spelled out instead.
+      const noName = Mail(
+        'minji@naver.com',
+        '회의',
+        '',
+        '',
+        '',
+        address: 'minji@naver.com',
+        senderAddress: 'minji@naver.com',
+      );
+      expect(
+        recipientForSpeech('minji@naver.com', answering: noName),
+        'minji 골뱅이 naver.com',
+      );
+    },
+  );
 
   test('overlapping saves leave the last settings, whole', () async {
     final dir = await Directory.systemTemp.createTemp('settings');

@@ -180,11 +180,19 @@ class _OfflineWorker {
         inbox.close();
         return;
       }
-      final stream = recognizer.createStream();
-      stream.acceptWaveform(samples: samples, sampleRate: 16000);
-      recognizer.decode(stream);
-      reply.send(recognizer.getResult(stream).text.trim());
-      stream.free();
+      // One bad segment answers nothing; uncaught, it ended the isolate and
+      // every later sentence came back empty until the app restarted.
+      sherpa.OfflineStream? stream;
+      try {
+        stream = recognizer.createStream();
+        stream.acceptWaveform(samples: samples, sampleRate: 16000);
+        recognizer.decode(stream);
+        reply.send(recognizer.getResult(stream).text.trim());
+      } catch (_) {
+        reply.send('');
+      } finally {
+        stream?.free();
+      }
     });
   }
 }
@@ -308,7 +316,7 @@ class Recognizer extends ChangeNotifier with SafeNotifier {
                 // taken down as "이거줘".
                 hotwords:
                     '읽어 줘,그만,다음,보내,취소,다시,답장,나중에,'
-                    '네이버,지메일,아웃룩,처음부터,오늘',
+                    '네이버,지메일,아웃룩,처음부터,오늘,메일',
               ),
               tokens: '', // Qwen3 reads its vocab from tokenizer/.
               numThreads: threads,
@@ -457,6 +465,11 @@ class Recognizer extends ChangeNotifier with SafeNotifier {
           numChannels: 1,
           echoCancel: echoCancel,
           noiseSuppress: echoCancel,
+          // The reading takes audio focus each sentence; holding it would
+          // pause this recording for good (record's default).
+          audioInterruption: echoCancel
+              ? AudioInterruptionMode.none
+              : AudioInterruptionMode.pause,
           // Android's echo canceller only hears what plays in a call; in
           // normal mode the phone's own reading isn't taken out at all.
           androidConfig: echoCancel
@@ -524,7 +537,14 @@ class Recognizer extends ChangeNotifier with SafeNotifier {
     var sent = false;
     final session = _session;
     while (!vad.isEmpty()) {
-      worker.transcribe(vad.front().samples).then((text) {
+      final samples = vad.front().samples;
+      final clock = Stopwatch()..start();
+      worker.transcribe(samples).then((text) {
+        // Timing only: what was said stays out of the log.
+        debugPrint(
+          'asr: ${(samples.length / 16).round()}ms of speech in '
+          '${clock.elapsedMilliseconds}ms',
+        );
         if (session != _session) return;
         _appendFinal(text);
         _paint(worker.pending > 0 ? '…' : '');

@@ -137,7 +137,9 @@ typedef SearchResult = ({
 /// How many mails a search shows, and how many candidates the app will read
 /// through for a word the server can't find in a Korean body.
 const searchShown = 10;
-const searchCandidates = 50;
+// shortcut: their text parts all come down at once, slow on a long
+// newsletter-heavy inbox; page through them if 150 times out.
+const searchCandidates = 150;
 
 /// The [perAccount] finds as one list, newest first (undated last), at most
 /// [limit].
