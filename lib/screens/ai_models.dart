@@ -101,6 +101,7 @@ class _AiModelsScreenState extends State<AiModelsScreen> {
       listenable: Listenable.merge([
         _speech,
         _downloads,
+        wifiOnly,
         if (summary != null) ...[summary.progress, summary.waiting],
       ]),
       builder: (context, _) {
@@ -174,7 +175,7 @@ class _AiModelsScreenState extends State<AiModelsScreen> {
         ),
       ),
       final _? when summary.waiting.value => (
-        '${wifiOnly ? 'Wi-Fi' : '인터넷'}에 연결되면 받아요',
+        '${wifiOnly.value ? 'Wi-Fi' : '인터넷'}에 연결되면 받아요',
         TextButton(onPressed: summary.delete, child: const Text('취소')),
       ),
       final p? => (
@@ -186,7 +187,10 @@ class _AiModelsScreenState extends State<AiModelsScreen> {
             ? '받지 못했어요. 인터넷 연결을 확인해 주세요'
             : '중요 메일 분류·요약·답장 초안에 써요 · ${Summarizer.sizeLabel}',
         OutlinedButton.icon(
-          onPressed: _summaryOn == null ? null : summary.download,
+          // One download at a time, as for the other models.
+          onPressed: _summaryOn == null || _downloads.downloading != null
+              ? null
+              : summary.download,
           icon: const Icon(Icons.download_rounded),
           label: Text(summary.failed ? '다시 받기' : '내려받기'),
         ),

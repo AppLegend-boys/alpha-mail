@@ -373,6 +373,7 @@ class _SummaryNoticeState extends State<SummaryNotice> {
     super.initState();
     _summary.progress.addListener(_moved);
     _summary.waiting.addListener(_moved);
+    wifiOnly.addListener(_moved);
     _check();
   }
 
@@ -380,6 +381,7 @@ class _SummaryNoticeState extends State<SummaryNotice> {
   void dispose() {
     _summary.progress.removeListener(_moved);
     _summary.waiting.removeListener(_moved);
+    wifiOnly.removeListener(_moved);
     super.dispose();
   }
 
@@ -407,7 +409,7 @@ class _SummaryNoticeState extends State<SummaryNotice> {
     // Queued: Wi-Fi only without Wi-Fi, or no working connection.
     final onWifi = _summary.waiting.value;
     final title = switch (percent) {
-      _ when onWifi => '${wifiOnly ? 'Wi-Fi' : '인터넷'}에 연결되면 요약 모델을 받아요',
+      _ when onWifi => '${wifiOnly.value ? 'Wi-Fi' : '인터넷'}에 연결되면 요약 모델을 받아요',
       final p? => '요약 모델 받는 중 $p%',
       null when _summary.failed => '요약 모델을 받지 못했어요',
       null => '요약 모델이 아직 없어요',

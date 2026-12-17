@@ -96,11 +96,19 @@ String recipientForSpeech(String address, {Mail? answering}) {
       : '';
   if (n.isNotEmpty && !n.contains('@')) return n;
   // A long generated ID (reply+AO2YXB…@reply.github.com) means nothing
-  // read aloud; the place it goes does.
+  // read aloud; the place it goes does. A long name people chose
+  // (kim.minji.marketing.team) is still read whole.
   final at = address.indexOf('@');
-  if (at > 20) return '${address.substring(at + 1)} 주소';
+  if (at > 20 && _generated(address.substring(0, at))) {
+    return '${address.substring(at + 1)} 주소';
+  }
   return address.replaceFirst('@', ' 골뱅이 ');
 }
+
+/// A tag (+…), or one unbroken run of 16 or more characters.
+bool _generated(String local) =>
+    local.contains('+') ||
+    local.split(RegExp(r'[._-]')).any((w) => w.length >= 16);
 
 /// Said before a spoken reply when it goes somewhere other than the
 /// sender (a Reply-To, like GitHub's, which posts it on the issue); '' when

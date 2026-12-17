@@ -180,6 +180,21 @@ void main() {
     expect(replyElsewhereWarning('a@b.com', null), '');
   });
 
+  test('사람이 쓰는 긴 주소는 그대로 읽고, 만들어진 ID만 줄임', () {
+    expect(
+      recipientForSpeech('kim.minji.marketing.team@gmail.com'),
+      'kim.minji.marketing.team 골뱅이 gmail.com',
+    );
+    expect(
+      recipientForSpeech('noreply+a1b2c3d4e5f6g7h8@mailer.example.com'),
+      'mailer.example.com 주소',
+    );
+    expect(
+      recipientForSpeech('AO2YXB7KJBVIOCIW72DMHWLLRT@bounce.example.com'),
+      'bounce.example.com 주소',
+    );
+  });
+
   test('recipientForSpeech survives speakable', () {
     final spoken = speakable(recipientForSpeech('minji@naver.com'));
     expect(spoken, contains('minji'));

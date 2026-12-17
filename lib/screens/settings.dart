@@ -259,10 +259,15 @@ class SettingsScreen extends StatefulWidget {
 
   /// The account list, 음성 설정 and AI 모델 to open, given their breadcrumb.
   final Widget Function(List<String> from) accountsScreen;
-  final Widget Function(List<String> from) voiceScreen;
 
-  /// Saves through [_SettingsScreenState._set], so this screen's copy keeps
-  /// what AI 모델 changed.
+  /// 음성 설정 and AI 모델 save through [_SettingsScreenState._set], so this
+  /// screen's copy keeps what they changed.
+  final Widget Function(
+    List<String> from,
+    AppSettings settings,
+    ValueChanged<AppSettings> onChanged,
+  )
+  voiceScreen;
   final Widget Function(
     List<String> from,
     AppSettings settings,
@@ -438,7 +443,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               '음성 설정',
               '읽는 목소리 변경',
               icon: Icons.record_voice_over_outlined,
-              onTap: () => _open(widget.voiceScreen(trail)),
+              onTap: () => _open(widget.voiceScreen(trail, _settings, _set)),
             ),
             MenuRow(
               '알림 설정',

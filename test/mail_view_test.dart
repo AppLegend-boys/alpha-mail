@@ -48,6 +48,15 @@ void main() {
     );
   });
 
+  test('휴지통으로 옮긴 메일은 앞뒤로 넘길 때 건너뜀', () {
+    final mails = [for (var i = 0; i < 4; i++) Mail('보낸이$i', '제목', '', '', '')];
+    final trashed = {mails[1], mails[3]};
+    expect(stepPast(mails, 0, 1, trashed), 2);
+    expect(stepPast(mails, 2, 1, trashed), isNull);
+    expect(stepPast(mails, 2, -1, trashed), 0);
+    expect(stepPast(mails, 0, -1, trashed), isNull);
+  });
+
   testWidgets('"다음"을 듣던 읽기 화면을 닫아도 예외가 없음', (tester) async {
     final speech = FakeRecognizer();
     await tester.pumpWidget(

@@ -167,10 +167,18 @@ class Summarizer {
     await FlutterGemma.initialize();
   }
 
+  /// Shows "waiting" only once queued for a while: a resume (the mobile
+  /// data switch, Android's 9-minute restart) queues it for a moment too.
+  Timer? _waitingSoon;
+
   void _onStatus(bd.TaskStatusUpdate update) {
+    _waitingSoon?.cancel();
     switch (update.status) {
       case bd.TaskStatus.enqueued || bd.TaskStatus.waitingToRetry:
-        waiting.value = true;
+        _waitingSoon = Timer(
+          const Duration(seconds: 3),
+          () => waiting.value = true,
+        );
       case bd.TaskStatus.running:
         waiting.value = false;
       case bd.TaskStatus.complete:
@@ -201,8 +209,10 @@ class Summarizer {
   Future<void> _lock = Future.value();
 
   /// No token for this long means a stuck answer: it is cancelled, so the
-  /// lock frees and later commands, summaries and judging still run.
+  /// lock frees and later commands, summaries and judging still run. The
+  /// first token waits longer: reading a long prompt on a phone CPU is slow.
   static const _stalled = Duration(seconds: 30);
+  static const _firstToken = Duration(minutes: 2);
 
   /// The OS downloader writes the file under its name only once complete.
   Future<bool> get installed async {
@@ -252,6 +262,7 @@ class Summarizer {
     } finally {
       release.complete();
     }
+    _waitingSoon?.cancel();
     waiting.value = false;
     progress.value = null;
     return true;
@@ -314,8 +325,10 @@ class Summarizer {
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: _prompt(mail), isUser: true));
       var text = '';
-      await for (final response in chat.generateChatResponseAsync().timeout(
-        _stalled,
+      await for (final response in stallGuard(
+        chat.generateChatResponseAsync(),
+        first: _firstToken,
+        gap: _stalled,
       )) {
         if (response is TextResponse) {
           text += response.token;
@@ -325,6 +338,9 @@ class Summarizer {
       finished = true;
       _done[key] = '${summaryLabel(mail)}${text.trim()}';
     } on TimeoutException {
+      // Stopped before the session is closed under it.
+      await chat?.stopGeneration().catchError((_) {});
+      finished = true;
       await _dropChat();
       rethrow;
     } finally {
@@ -342,21 +358,25 @@ class Summarizer {
     final release = Completer<void>();
     _lock = release.future;
     await prior;
+    InferenceChat? chat;
     try {
-      final chat = await (_chat ??= _open().catchError((Object e) {
+      chat = await (_chat ??= _open().catchError((Object e) {
         _chat = null;
         throw e;
       }));
       await chat.clearHistory();
       await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
       final text = StringBuffer();
-      await for (final response in chat.generateChatResponseAsync().timeout(
-        _stalled,
+      await for (final response in stallGuard(
+        chat.generateChatResponseAsync(),
+        first: _firstToken,
+        gap: _stalled,
       )) {
         if (response is TextResponse) text.write(response.token);
       }
       return text.toString().trim();
     } on TimeoutException {
+      await chat?.stopGeneration().catchError((_) {});
       await _dropChat();
       rethrow;
     } finally {
@@ -386,5 +406,24 @@ class Summarizer {
         '날짜·마감·금액이 있으면 꼭 넣고, '
         '링크와 웹 주소는 빼 주세요.\n\n'
         '보낸 사람: ${mail.from}\n제목: ${mail.subject}\n\n$body';
+  }
+}
+
+/// [source], failing with a [TimeoutException] when nothing comes within
+/// [first] at the start or within [gap] after that.
+Stream<T> stallGuard<T>(
+  Stream<T> source, {
+  required Duration first,
+  required Duration gap,
+}) async* {
+  final tokens = StreamIterator(source);
+  try {
+    var wait = first;
+    while (await tokens.moveNext().timeout(wait)) {
+      yield tokens.current;
+      wait = gap;
+    }
+  } finally {
+    await tokens.cancel();
   }
 }

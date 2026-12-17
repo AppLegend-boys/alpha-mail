@@ -174,6 +174,11 @@ class _HomeScreenState extends State<HomeScreen> {
     _inbox.checkEvery(settings.checkMinutes);
   }
 
+  /// A screen's copy of the settings, taken when it opened: 자동 실행 may
+  /// have run since, and the screen must not take that back.
+  void _saveFromScreen(AppSettings settings) =>
+      _saveSettings(settings.copyWith(autoRanOn: _settings.autoRanOn));
+
   /// 자동 실행: once a day, asks about the unread mail by itself when the
   /// chosen Bluetooth device is connected and home is up and idle.
   Future<void> _autoRun() async {
@@ -332,7 +337,7 @@ class _HomeScreenState extends State<HomeScreen> {
       speech: _speech,
       downloads: _downloads,
       settings: settings ?? _settings,
-      onChanged: onChanged ?? _saveSettings,
+      onChanged: onChanged ?? _saveFromScreen,
       summary: isDesktop ? null : Summarizer.instance,
     );
   }
@@ -345,16 +350,16 @@ class _HomeScreenState extends State<HomeScreen> {
         from: [homeLabel],
         accounts: _inbox.accounts,
         settings: _settings,
-        onChanged: _saveSettings,
+        onChanged: _saveFromScreen,
         accountsScreen: _providerScreen,
         aiModelsScreen: (from, settings, onChanged) =>
             _aiModels(from, settings: settings, onChanged: onChanged),
-        voiceScreen: (from) {
+        voiceScreen: (from, settings, onChanged) {
           _downloads.refreshOnPhone();
           return VoiceSettingsScreen(
             from: from,
             downloads: _downloads,
-            onVoice: (v) => _saveSettings(_settings.copyWith(readVoice: v)),
+            onVoice: (v) => onChanged(settings.copyWith(readVoice: v)),
           );
         },
       ),

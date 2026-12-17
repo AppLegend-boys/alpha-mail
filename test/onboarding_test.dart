@@ -180,7 +180,7 @@ void main() {
           settings: settings,
           onChanged: saved.add,
           accountsScreen: (_) => const SizedBox(),
-          voiceScreen: (_) => const SizedBox(),
+          voiceScreen: (_, _, _) => const SizedBox(),
           aiModelsScreen: (_, _, _) => const SizedBox(),
         ),
       ),

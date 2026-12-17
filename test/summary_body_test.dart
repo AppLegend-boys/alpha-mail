@@ -1,8 +1,36 @@
+import 'dart:async';
+
 import 'package:alpha_mail/mail/mail.dart';
 import 'package:alpha_mail/mail/summary.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'stallGuard waits longer for the first token than between tokens',
+    () async {
+      Future<void> after(int ms) => Future.delayed(Duration(milliseconds: ms));
+      Stream<int> tokens(int firstAfter, int gapAfter) async* {
+        await after(firstAfter);
+        yield 1;
+        await after(gapAfter);
+        yield 2;
+      }
+
+      const first = Duration(milliseconds: 400);
+      const gap = Duration(milliseconds: 100);
+      // A slow start is no stall.
+      expect(
+        await stallGuard(tokens(250, 20), first: first, gap: gap).toList(),
+        [1, 2],
+      );
+      // But a long gap after it is.
+      expect(
+        stallGuard(tokens(20, 250), first: first, gap: gap).toList(),
+        throwsA(isA<TimeoutException>()),
+      );
+    },
+  );
+
   test('summaryBody keeps a short mail whole', () {
     final text = '가' * 2500;
     expect(summaryBody(text), text);

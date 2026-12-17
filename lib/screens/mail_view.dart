@@ -354,7 +354,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     } else {
       markAllRead(group, widget.onRead);
       setState(() => _index += group.length - 1);
-      _readNext();
+      _readNext(skipped: true);
     }
   }
 
@@ -398,6 +398,8 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (_deleting != null) {
       final said = s.heard.trim();
       s.clear();
+      // Until the mic restarts it may hear the question itself.
+      if (!_deleteListening) return;
       // Anything but a plain yes keeps the mail.
       _deleteAnswered(deleteAnswer(said) ?? false);
       return;
@@ -476,8 +478,15 @@ class _BriefingScreenState extends State<BriefingScreen>
     });
   }
 
-  /// Mail [_deleting] is waiting on "휴지통으로 옮길까요?".
+  /// Mail [_deleting] (at [_deletingAt]) is waiting on "휴지통으로 옮길까요?".
   Mail? _deleting;
+  int _deletingAt = 0;
+
+  /// The mic was restarted after the question, so what it hears is a reply.
+  bool _deleteListening = false;
+
+  /// Mails moved to the trash here: reading passes over them.
+  final _trashed = <Mail>{};
   Timer? _deleteWait;
 
   /// "지워 줘": asks first, out loud and with buttons; only a yes moves it.
@@ -492,6 +501,8 @@ class _BriefingScreenState extends State<BriefingScreen>
     setState(() {
       if (at != _index) _index = at;
       _deleting = mail;
+      _deletingAt = at;
+      _deleteListening = false;
     });
     final problem = await _reader.speak(
       '${mail.from} 메일을 휴지통으로 옮길까요? 네 또는 아니요로 말씀해 주세요.',
@@ -500,6 +511,8 @@ class _BriefingScreenState extends State<BriefingScreen>
     final s = widget.speech;
     if (s == null || s.onSpeech != _onSpeech) return;
     await _restartMic(s, echoCancel: false);
+    if (!mounted || _deleting != mail) return;
+    _deleteListening = true;
     _deleteWait?.cancel();
     // Quiet is a no.
     _deleteWait = Timer(const Duration(seconds: 8), () {
@@ -513,6 +526,7 @@ class _BriefingScreenState extends State<BriefingScreen>
     final mail = _deleting;
     if (mail == null) return;
     _deleteWait?.cancel();
+    _deleteListening = false;
     setState(() => _deleting = null);
     final s = widget.speech;
     if (s != null) _restartMic(s, echoCancel: true);
@@ -526,9 +540,10 @@ class _BriefingScreenState extends State<BriefingScreen>
     }
     widget.onRead?.call(mail); // out of the unread list
     if (!mounted) return;
+    _trashed.add(_mails[_deletingAt]);
     await _reader.speak('휴지통으로 옮겼어요.');
     if (!mounted || !_auto) return;
-    _readNext();
+    _readNext(skipped: true);
   }
 
   /// Says what was understood, then reads the mail shown from its top;
@@ -547,7 +562,7 @@ class _BriefingScreenState extends State<BriefingScreen>
         _quit();
       case Quick.next:
         _reader.stop();
-        _readNext();
+        _readNext(skipped: true);
       case Quick.previous:
         _reader.stop();
         _readPrevious();
@@ -556,8 +571,9 @@ class _BriefingScreenState extends State<BriefingScreen>
   }
 
   void _readPrevious() {
-    if (_index > 0) {
-      setState(() => _index--);
+    _movedAt = null;
+    if (stepPast(_mails, _index, -1, _trashed) case final i?) {
+      setState(() => _index = i);
       _markShown();
     }
     // Not next: going back is no run of one sender, nor "이어서".
@@ -568,20 +584,22 @@ class _BriefingScreenState extends State<BriefingScreen>
   static const _end = '더 읽을 안 읽은 메일이 없어요.';
 
   /// Hands-free reading: on to the next mail, or the next unread ones.
-  void _readNext() {
+  /// [skipped]: the user moved on ("다음", a delete), so commands said now
+  /// mean the new mail, not the one left.
+  void _readNext({bool skipped = false}) {
     if (!mounted) return; // The screen was left while the last mail read.
     if (_last case final last? when _index >= last) {
       return _stopAtEnd(leave: true, text: '말씀하신 메일을 다 읽었어요.');
     }
-    if (_index < _mails.length - 1) {
-      _movedOn();
-      setState(() => _index++);
+    if (stepPast(_mails, _index, 1, _trashed) case final i?) {
+      _movedOn(skipped: skipped);
+      setState(() => _index = i);
       _markShown();
       _read(next: true);
       return;
     }
     if (widget.onMore case final onMore? when _auto) {
-      _readMore(onMore);
+      _readMore(onMore, skipped: skipped);
     } else {
       _stopAtEnd();
     }
@@ -589,8 +607,9 @@ class _BriefingScreenState extends State<BriefingScreen>
 
   /// Fetches the next unread mails and reads on, as if they'd been there.
   Future<void> _readMore(
-    Future<List<Mail>> Function(List<Mail> done) onMore,
-  ) async {
+    Future<List<Mail>> Function(List<Mail> done) onMore, {
+    bool skipped = false,
+  }) async {
     _reader.speak('안 읽은 메일을 더 찾아볼게요.');
     final more = await onMore(_mails);
     // Stopped or left meanwhile.
@@ -598,12 +617,14 @@ class _BriefingScreenState extends State<BriefingScreen>
     if (more.isEmpty) return _stopAtEnd(leave: true);
     final units = bundle(more);
     setState(() {
+      // Past any trashed ones at the end.
+      final start = _mails.length;
       _mails.addAll([for (final unit in units) ...unit]);
       for (final unit in units) {
         if (unit.length > 1) _bundles[unit.first] = unit;
       }
-      _movedOn();
-      _index++;
+      _movedOn(skipped: skipped);
+      _index = start;
     });
     _markShown();
     _read(next: true);
@@ -658,8 +679,8 @@ class _BriefingScreenState extends State<BriefingScreen>
   DateTime? _movedAt;
   int _movedFrom = 0;
 
-  void _movedOn() {
-    _movedAt = DateTime.now();
+  void _movedOn({bool skipped = false}) {
+    _movedAt = skipped ? null : DateTime.now();
     _movedFrom = _index;
   }
 
@@ -1208,4 +1229,13 @@ class _WavePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WavePainter old) => old.t != t;
+}
+
+/// The mail [step] away from [at] (1 on, -1 back), passing over [trashed]
+/// ones; null when there is none that way.
+int? stepPast(List<Mail> mails, int at, int step, Set<Mail> trashed) {
+  for (var i = at + step; i >= 0 && i < mails.length; i += step) {
+    if (!trashed.contains(mails[i])) return i;
+  }
+  return null;
 }

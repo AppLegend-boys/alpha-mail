@@ -17,7 +17,7 @@ bd.RequireWiFi wifiRule(bool? mobileData) =>
 /// under it too, or one that loses Wi-Fi later would wait for Wi-Fi again;
 /// the pause keeps what was fetched, so the file doesn't start over.
 Future<void> applyMobileData(bool? mobileData, {bool reschedule = false}) {
-  wifiOnly = mobileData != true;
+  wifiOnly.value = mobileData != true;
   return bd.FileDownloader().requireWiFi(
     wifiRule(mobileData),
     rescheduleRunningTasks: reschedule,
@@ -25,7 +25,7 @@ Future<void> applyMobileData(bool? mobileData, {bool reschedule = false}) {
 }
 
 /// The rule [applyMobileData] last set, for what a queued download waits on.
-bool wifiOnly = true;
+final wifiOnly = ValueNotifier<bool>(true);
 
 /// Queued and not started: on Wi-Fi only, that means waiting for Wi-Fi.
 bool waitingForNetwork(bd.TaskStatus status) =>
